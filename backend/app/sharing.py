@@ -31,9 +31,12 @@ def parse_expiry(value: str | None) -> str | None:
     hours = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}.get(value)
     if hours is None:
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).isoformat()
-        except ValueError:
-            return None
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("Timezone required")
+            return parsed.astimezone(timezone.utc).isoformat()
+        except (ValueError, AttributeError, TypeError):
+            raise HTTPException(status_code=422, detail="Invalid share expiry; use a timezone-aware ISO timestamp")
     return (utcnow() + timedelta(hours=hours)).isoformat()
 
 
@@ -104,8 +107,15 @@ def assert_share_access(record: dict[str, Any], passcode: str | None, count_view
     if record.get("revoked"):
         raise HTTPException(status_code=410, detail="Share link revoked")
     expires = record.get("expiresAt")
-    if expires and datetime.fromisoformat(expires) < utcnow():
-        raise HTTPException(status_code=410, detail="Share link expired")
+    if expires:
+        try:
+            expiry = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                raise ValueError("Timezone required")
+        except (ValueError, AttributeError, TypeError):
+            raise HTTPException(status_code=410, detail="Invalid share expiry")
+        if expiry <= utcnow():
+            raise HTTPException(status_code=410, detail="Share link expired")
     expected = record.get("passcodeHash")
     if expected and not verify_passcode(passcode or "", expected):
         raise HTTPException(status_code=401, detail="Passcode required")
