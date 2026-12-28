@@ -1,3 +1,5 @@
+import {BlockReport} from "./components/BlockReport";
+import { filterBlocks, type BlockFilter, type BlockResult, type BlockSource } from "./viewer/importedBlocks";
 import { Grid2X2, Play, Pause, Maximize, X, Send, Mountain } from "lucide-react";
 import "./studio.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -102,7 +104,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [measure, setMeasure] = useState<MeasurementResult | null>(null);
   const [resources, setResources] = useState<ResourceSummary | null>(null);
-  const [serverReport, setServerReport] = useState<Record<string, unknown> | null>(null);
+  const [demoReport, setServerReport] = useState<Record<string, unknown> | null>(null);
   const [bounds, setBounds] = useState<Bounds3 | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -134,6 +136,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const [expires, setExpires] = useState("7d");
   const [shareRole, setShareRole] = useState<ShareRole>("viewer");
   const [passcode, setPasscode] = useState("");
+  const [unlock,setUnlock] = useState({code:""});
   const [needPasscode, setNeedPasscode] = useState(false);
   const [shareRoleActive, setShareRoleActive] = useState<ShareRole>("editor");
   const [status, setStatus] = useState("");
@@ -185,6 +188,19 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const [importReport, setImportReport] = useState<Record<string, unknown> | null>(null);
   const [cuPrice, setCuPrice] = useState(8500);
   const [auPrice, setAuPrice] = useState(2300);
+  const [sources,setSources]=useState<BlockSource[]>([]);
+  const [sourceId,setSourceId]=useState("");
+  const [filters,setFilters]=useState<Record<string,BlockFilter>>({});
+  const [results,setResults]=useState<Record<string,BlockResult>>({});
+  const active=sources.find(item=>item.id===sourceId)??sources.at(-1);
+  const imported=active ? results[active.id] : undefined;
+  const serverReport=projectId==="openpit"?demoReport:null;
+  const canExport=!shareId || shareRoleActive==="editor" || shareRoleActive==="download_report";
+  function filterSource(source:BlockSource,filter:BlockFilter){
+    const result=filterBlocks(source,filter);
+    setFilters(old=>({...old,[source.id]:filter}));
+    setResults(old=>({...old,[source.id]:result}));
+  }
   const uploadedRef = useRef<File[]>([]);
 
   const readOnly = Boolean(shareId) && (shareRoleActive === "viewer" || shareRoleActive === "view_only");
@@ -199,6 +215,16 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       onMeasure: setMeasure,
       onLayers: setLayers,
       onResources: setResources,
+      onImports: items=>{
+        setSources(items);
+        if(!items.length){setResults({});setFilters({});setSourceId("");return}
+        const latest=items[items.length-1];
+        setSourceId(latest.id);
+        for(const source of items){
+          if(source.mesh.userData.rows) continue;
+          filterSource(source,{metal:source.metals[0]??null,rock:null,cutoff:0});
+        }
+      },
       onBounds: (b) => {
         setBounds(b);
         setClipping(instance.getClipping());
@@ -259,7 +285,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     (async () => {
       try {
         if (shareId) {
-          const res = await fetch(`/api/shares/${shareId}${passcode ? `?passcode=${encodeURIComponent(passcode)}` : ""}`);
+          const res = await fetch(`/api/shares/${shareId}`, {headers:unlock.code ? {"X-Share-Passcode":unlock.code} : {}});
           if (res.status === 401) {
             setNeedPasscode(true);
             return;
@@ -274,13 +300,17 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         } else {
           await instance.loadProject("openpit");
         }
+        if(instance.importedSources().length) {
+          if(!cancelled){setRightTab("report");setReady(true);}
+          return;
+        }
         void instance.refreshOctree();
         const gisData = await fetch("/api/v1/gis").then((r) => r.json());
         instance.addGisOverlays(gisData);
         setGis(gisData);
         const holeData = await fetch("/api/v1/drillholes").then((r) => r.json());
         setHoles(holeData.items ?? []);
-        await refreshReport(0.3, "cu");
+        if (!instance.importedSources().length) await refreshReport(0.3, "cu");
         if (!cancelled) {
           setLayers(instance.getLayers());
           setClipping(instance.getClipping());
@@ -295,7 +325,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       instance.dispose();
       viewerRef.current = null;
     };
-  }, [shareId, passcode]);
+  }, [shareId, unlock]);
 
   useEffect(() => {
     if (viewerRef.current) bindViewer(viewerRef.current);
@@ -354,14 +384,23 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  async function applyShare(instance: MineViewer, payload: { projectId: ProjectId; displayMode: DisplayMode; cutoff: number; gradeField: GradeField; annotations: Annotation[]; uploadedFiles?: Array<{ name: string; mime: string; data: string }>; layers?: Array<Pick<LayerState, "id" | "visible" | "opacity" | "colorBy" | "pointSize">>; clipping: ClippingState; camera: { position: [number, number, number]; target: [number, number, number] } }) {
+  async function applyShare(instance: MineViewer, payload: { sourceId?:string; blockFilters?:Record<string,BlockFilter>; projectId: ProjectId; displayMode: DisplayMode; cutoff: number; gradeField: GradeField; annotations: Annotation[]; uploadedFiles?: Array<{ name: string; mime: string; data: string }>; layers?: Array<Pick<LayerState, "id" | "visible" | "opacity" | "colorBy" | "pointSize">>; clipping: ClippingState; camera: { position: [number, number, number]; target: [number, number, number] } }) {
     setProjectId(payload.projectId);
     setDisplayMode(payload.displayMode);
     setCutoff(payload.cutoff);
     setGradeField(payload.gradeField);
     setAnnotations(payload.annotations ?? []);
     if (payload.projectId !== "custom") await instance.loadProject(payload.projectId);
-    if (payload.uploadedFiles?.length) await instance.addFiles(payload.uploadedFiles.map(storedToFile));
+    if (payload.uploadedFiles?.length) {
+      uploadedRef.current=payload.uploadedFiles.map(storedToFile);
+      await instance.addFiles(uploadedRef.current);
+      for (const source of instance.importedSources()) {
+        const saved=payload.blockFilters?.[source.id];
+        if(saved && (saved.metal===null || source.metals.includes(saved.metal)) && Number.isFinite(saved.cutoff))
+          filterSource(source,saved);
+      }
+      if(payload.sourceId) setSourceId(payload.sourceId);
+    }
     instance.setDisplayMode(payload.displayMode);
     instance.setGradeField(payload.gradeField);
     instance.setCutoff(payload.cutoff);
@@ -378,6 +417,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   }
 
   async function refreshReport(nextCutoff = cutoff, field: GradeField = gradeField, rock = lithology) {
+    if(viewer()?.importedSources().length) return;
     const body = {
       cutoff: nextCutoff,
       gradeField: field === "lithology" ? "cu" : field,
@@ -398,9 +438,12 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     const instance = viewer();
     if (!instance || readOnly) return;
     setProjectId(id);
+    if(id==="openpit"){setCutoff(0.3);setGradeField("cu");setLithology("all");instance.setGradeField("cu");instance.setLithology("all");}
+    setImportReport(null);setStatus("");setStageIdx(0);setPlaying(false);
     setAnnotations([]);
     uploadedRef.current = [];
     await instance.loadProject(id);
+    if(id==="openpit"){void refreshReport(0.3,"cu","all");void fetch("/api/v1/drillholes").then(r=>r.json()).then(body=>setHoles(body.items??[])).catch(()=>setHoles([]));}
     const gisData = await fetch("/api/v1/gis").then((r) => r.json());
     instance.addGisOverlays(gisData);
     setLayers(instance.getLayers());
@@ -412,11 +455,20 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     if (!instance || readOnly) return;
     try {
       const list = Array.from(files);
-      uploadedRef.current = [...uploadedRef.current, ...list];
+      if(!list.length)return;
       await instance.addFiles(list);
+      uploadedRef.current = [...uploadedRef.current, ...list];
+      setImportOpen(false);setImportReport(null);setError("");
+      setPlaying(false);setStudio("model");setViewMode("local");
+      setClipping(instance.getClipping());
+      if(instance.importedSources().length){setRightOpen(true);setRightTab("report");}
       setProjectId("custom");
       setLayers(instance.getLayers());
       setStatus(list.map((f) => f.name).join(", "));
+      if(instance.importedSources().length) {
+        setHoles([]);setGis(null);
+        return;
+      }
       const form = new FormData();
       form.append("file", list[0]);
       const report = await fetch("/api/v1/import/validate", { method: "POST", body: form }).then((r) => r.json()).catch(() => null);
@@ -457,6 +509,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         viewOnly: shareRole === "viewer" || shareRole === "view_only",
         payload: {
           projectId,
+          sourceId, blockFilters:filters,
           camera: instance.getCameraState(),
           layers: instance.getLayers(),
           clipping,
@@ -468,6 +521,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         },
       }),
     });
+    if(!res.ok){setToast(t(lang,"networkFailed"));return;}
     const data = await res.json();
     const url = `${window.location.origin}/share/${data.id}?lang=${lang}`;
     setShareUrl(url);
@@ -520,6 +574,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   }
 
   async function exportReport(format: "csv" | "json" | "parquet") {
+    if(!canExport || projectId!=="openpit") return;
     const res = await fetch(`/api/v1/reports/resources/export?format=${format}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -551,7 +606,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     ? (serverReport?.benches as Array<{ bench: number; n: number; tonnage: number; avg_cu: number }>)
     : [];
   const projectLabel = projectId === "openpit" ? t(lang, "projectOpenPit") : projectId === "underground" ? t(lang, "projectUg") : projectId === "exploration" ? t(lang, "projectExpl") : t(lang, "customScene");
-  const legend = displayMode === "elevation"
+  const chosen=imported?.summary.filter.metal;
+  const legend = active && chosen ? {title:chosen.toUpperCase()+" ("+imported?.summary.gradeUnit+")",min:0,max:active.maxima[chosen]} : displayMode === "elevation"
     ? { title: t(lang, "legendElevation"), min: bounds ? convertLength(bounds.min.z, units) : 0, max: bounds ? convertLength(bounds.max.z, units) : 1 }
     : gradeField === "au"
       ? { title: t(lang, "legendAu"), min: 0.05, max: 2.2 }
@@ -664,7 +720,10 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </div>}
         {present && <section className="summary">
           <h1>{projectId==="openpit"?t(lang,"copper"):projectLabel}</h1>
-          <p>{STAGES[stageIdx]}</p>
+          {projectId==="openpit" && <p>{STAGES[stageIdx]}</p>}
+          {imported && <><p className="break-all">{imported.summary.source}</p>
+            <div>{t(lang,"kpiBlocks")}<strong>{imported.summary.blockCount}</strong></div>
+            <div>{t(lang,"kpiTonnage")}<strong>{imported.summary.tonnage?.toLocaleString(lang)??"—"} t</strong></div></>}
           {resources && <><div>{t(lang,"kpiTonnage")}<strong>{(resources.tonnage/1e6).toLocaleString(lang,{maximumFractionDigits:3})} Mt</strong></div>
           <div>{resources.gradeLabel}<strong>{resources.averageGrade.toFixed(2)} {resources.gradeUnit}</strong></div></>}
           <small>{projectId!=="custom"?"DEMO · ":""}{cover?t(lang,"cover"):projectLabel}</small>
@@ -757,7 +816,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           <div className="compass absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
             <Compass className="h-5 w-5 text-rose-400" />
           </div>
-          {!quad && !present && (viewMode === "local" || viewMode === "compare") && (
+          {!quad && !present && (!active || chosen) && (viewMode === "local" || viewMode === "compare") && (
             <div className="absolute bottom-[4.5rem] right-3 z-10 w-28 rounded-lg border border-[var(--line)] bg-[var(--dock)] p-2 shadow-lg backdrop-blur-md">
               <div className="mb-1 text-[10px] text-[var(--muted)]">{legend.title}</div>
               <div className="h-2 rounded-full" style={{ background: "linear-gradient(90deg,#313695,#74add1,#fee090,#f46d43,#a50026)" }} />
@@ -873,14 +932,14 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                         <div className="text-[10px] uppercase tracking-wide text-[var(--muted)]">{t(lang, "siteOverview")}</div>
                         <div className="mt-1 text-sm font-medium">{projectLabel}</div>
                         <div className="mt-2 flex flex-wrap gap-1">
-                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-600">{t(lang, "commodity")}: {t(lang, "commodityCuAu")}</span>
+                          {projectId==="openpit" && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-600">{t(lang, "commodity")}: {t(lang, "commodityCuAu")}</span>}
                           <span className="rounded-full border border-[var(--line)] px-2 py-0.5 text-[10px]">EPSG:{epsg}</span>
                         </div>
                         <div className="mt-2 grid grid-cols-2 gap-2">
-                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "kpiBlocks")}</div><div className="tabular">{resources?.blockCount ?? (serverReport?.blockCount != null ? String(serverReport.blockCount) : "—")}</div></div>
-                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "drillholeCount")}</div><div className="tabular">{holes.length}</div></div>
+                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "kpiBlocks")}</div><div className="tabular">{imported?.summary.total ?? resources?.blockCount ?? (serverReport?.blockCount != null ? String(serverReport.blockCount) : "—")}</div></div>
+                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "drillholeCount")}</div><div className="tabular">{projectId==="openpit"?holes.length:"—"}</div></div>
                           <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "activeLayers")}</div><div className="tabular">{layers.filter((layer) => layer.visible).length}</div></div>
-                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "visibleBlocks")}</div><div className="tabular">{resources ? `${resources.visibleBlocks} / ${resources.blockCount}` : "—"}</div></div>
+                          <div><div className="text-[10px] text-[var(--muted)]">{t(lang, "visibleBlocks")}</div><div className="tabular">{imported ? imported.summary.blockCount+" / "+imported.summary.total : resources ? `${resources.visibleBlocks} / ${resources.blockCount}` : "—"}</div></div>
                         </div>
                         <div className="mt-3 flex flex-wrap gap-1">
                           <Button size="sm" onClick={() => setRightTab("grade")}>{t(lang, "jumpCutoff")}</Button>
@@ -891,7 +950,12 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                     {selectedHole && <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-2 text-xs tabular">{String(selectedHole.id)} · {fmt(Number(selectedHole.depth), 1)} {lengthLabel}</div>}
                   </div>
                 )}
-                {rightTab === "grade" && (
+                {(rightTab==="grade" || rightTab==="report") && projectId!=="openpit" && (
+                  active && imported ? <BlockReport lang={lang} active={active} sources={sources} result={imported}
+                    change={filter=>filterSource(active,filter)} selectSource={setSourceId} readOnly={readOnly} canExport={canExport}/>
+                  : <p className="text-xs">{t(lang,"blockModel")} · {t(lang,"noSelection")}</p>
+                )}
+                {rightTab === "grade" && projectId==="openpit" && (
                   <div className="space-y-2">
                     <div className="flex gap-1">
                       {(["cu", "au", "fe", "lithology"] as GradeField[]).map((field) => (
@@ -944,7 +1008,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                     {measure && <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-2 text-xs tabular">{measure.distance3d != null ? `${fmt(convertLength(measure.distance3d, units))} ${lengthLabel}` : `${fmt(measure.areaM2 ?? 0)} m²`}</div>}
                   </div>
                 )}
-                {rightTab === "report" && <b>DEMO · openpit-blocks</b>}
+                {rightTab === "report" && serverReport && <b>DEMO · openpit-blocks</b>}
                 {rightTab === "report" && serverReport && (
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2">
@@ -993,13 +1057,14 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                         </tbody>
                       </table>
                     </div>
-                    <div className="flex gap-2">
+                    {canExport && <div className="flex gap-2">
                       <Button size="sm" onClick={() => void exportReport("csv")}>CSV</Button>
                       <Button size="sm" onClick={() => void exportReport("json")}>JSON</Button>
                       <Button size="sm" onClick={() => void exportReport("parquet")}>{t(lang, "exportParquet")}</Button>
-                    </div>
+                    </div>}
                   </div>
                 )}
+                {rightTab==="geology" && <b>DEMO · openpit-blocks</b>}
                 {rightTab === "geology" && (
                   <div className="space-y-3 text-xs">
                     <button className="rounded border border-[var(--line)] px-2 py-1" onClick={() => void loadGeology()}>{t(lang, "tabGeology")}</button>
@@ -1096,7 +1161,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       {(shareOpen || importOpen || apiOpen || helpOpen || aiOpen || pendingPin || needPasscode) && (
         <div className="fixed inset-0 z-40 grid place-items-center bg-black/45 p-4 backdrop-blur-sm" onClick={() => { setShareOpen(false); setImportOpen(false); setApiOpen(false); setHelpOpen(false); setAiOpen(false); setPendingPin(null); }}>
           <div className="max-h-[80vh] w-[min(720px,100%)] overflow-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 text-[var(--text)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => setNeedPasscode(false)}>{t(lang, "save")}</Button></>)}
+            {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => {setNeedPasscode(false);setUnlock({code:passcode})}}>{t(lang, "save")}</Button></>)}
             {pendingPin && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || t(lang, "annotations"), comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
             {importOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div><div className="mt-2 flex flex-wrap gap-1">{item.samples.map((name) => <Button key={name} size="sm" onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</Button>)}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "view_only", label: t(lang, "roleViewOnly") }, { value: "measure_and_slice", label: t(lang, "roleMeasure") }, { value: "comment", label: t(lang, "roleComment") }, { value: "download_report", label: t(lang, "roleDownload") }, { value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={watermark} onChange={(e) => setWatermark(e.target.value)} placeholder={t(lang, "watermark")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder={t(lang, "maxViews")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}

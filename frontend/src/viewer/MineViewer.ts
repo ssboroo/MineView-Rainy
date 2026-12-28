@@ -1,3 +1,4 @@
+import {blockSource, type BlockSource} from "./importedBlocks";
 import { OrthographicCamera, PCFShadowMap, SRGBColorSpace } from "three";
 import {
   AmbientLight,
@@ -68,6 +69,7 @@ export interface ViewerEvents {
   onMeasure?: (info: MeasurementResult | null) => void;
   onAnnotateRequest?: (position: Vec3) => void;
   onLayers?: (layers: LayerState[]) => void;
+  onImports?: (sources:BlockSource[])=>void;
   onResources?: (summary: ResourceSummary | null) => void;
   onBounds?: (bounds: Bounds3) => void;
   onPerf?: (stats: PerfStats) => void;
@@ -133,6 +135,7 @@ export class MineViewer {
   private readonly pointer = new Vector2();
   private readonly canvas: HTMLCanvasElement;
   private events: ViewerEvents;
+  private imports: BlockSource[] = [];
   private layers: LayerRecord[] = [];
   private projectId: ProjectId = "openpit";
   private displayMode: DisplayMode = "solid";
@@ -316,6 +319,7 @@ export class MineViewer {
   async loadProject(id: ProjectId): Promise<void> {
     this.clearScene();
     this.projectId = id;
+    if(this.octree) this.octree.group.visible = id==="openpit";
     this.ceiling = Infinity;
     this.sun.castShadow = id === "openpit";
     if (id === "openpit") {
@@ -368,12 +372,23 @@ export class MineViewer {
     this.events.onBounds?.(this.bounds);
   }
 
+  importedSources(): readonly BlockSource[] {return this.imports;}
+
   async addFiles(files: File[]): Promise<void> {
-    if (this.projectId !== "custom" && this.layers.length === 0) {
-      this.projectId = "custom";
+    // Parse the entire batch before removing the previous demo scene.
+    const batch = [];
+    for (const file of files) batch.push({file,loaded:await loadUserFile(file)});
+    if (this.projectId !== "custom") {
+      this.clearScene();
+      this.projectId="custom";
+      this.sun.castShadow=false;
+      if (this.octree) this.octree.group.visible=false;
+      this.gisGroup.clear();
+      this.compareGroup.clear();
+      this.fly=null;
+      this.clipping.xEnabled=this.clipping.yEnabled=this.clipping.zEnabled=false;
     }
-    for (const file of files) {
-      const loaded = await loadUserFile(file);
+    for (const {file,loaded} of batch) {
       if (loaded.group.userData.geojson) {
         this.addGisOverlays(loaded.group.userData.geojson);
         continue;
@@ -383,11 +398,16 @@ export class MineViewer {
       loaded.group.traverse((o) => {
         if ((o as Mesh).isMesh || (o as Points).isPoints || (o as Line).isLine || o.type === "LineSegments") objs.push(o);
       });
-      const id = `upload-${file.name}-${Math.random().toString(36).slice(2, 7)}`;
+      const id = `upload-${this.layers.length}-${file.name}`;
       loaded.group.traverse((o) => {
         o.userData.layerId = id;
       });
-      this.registerLayer(id, file.name, file.name, "mesh", objs.length ? objs : [loaded.group], true, false);
+      const mesh = objs.find(o=>o instanceof InstancedMesh && o.userData.records);
+      if (mesh instanceof InstancedMesh) {
+        const source=blockSource(id,file.name,mesh);
+        this.imports.push(source);
+      }
+      this.registerLayer(id,file.name,file.name,mesh?"blocks":"mesh",objs.length?objs:[loaded.group],true,!!mesh);
     }
     this.computeBounds();
     this.fitCamera("iso");
@@ -395,6 +415,7 @@ export class MineViewer {
     this.applyClipping();
     this.bvhMeshes = accelerateObject(this.root);
     this.emitLayers();
+    this.events.onImports?.([...this.imports]);
     this.events.onBounds?.(this.bounds);
   }
 
@@ -605,7 +626,7 @@ export class MineViewer {
   }
 
   async refreshOctree(): Promise<OctreeTelemetry | null> {
-    if (!this.octree) return null;
+    if (!this.octree?.group.visible) return null;
     const height = this.canvas.clientHeight || 800;
     this.octreeTelemetry = await this.octree.update(this.camera, height);
     this.visibleNodes = this.octreeTelemetry.visibleNodes;
@@ -826,7 +847,7 @@ export class MineViewer {
       const mesh = o as Mesh;
       if (mesh.isMesh || (o as Points).isPoints || (o as Line).isLine) targets.push(o);
     });
-    this.octree?.group.traverse((o) => {
+    if (this.octree?.group.visible) this.octree.group.traverseVisible((o) => {
       const mesh = o as Mesh;
       if (mesh.isMesh) targets.push(o);
     });
@@ -850,8 +871,17 @@ export class MineViewer {
     if (hit.object.userData.rows && hit.instanceId != null) {
       const row = (hit.object.userData.rows as Array<Record<string, number | string>>)[hit.instanceId];
       if (row) {
-        info.grade = Number(this.gradeField === "fe" ? row.fe : this.gradeField === "au" ? row.au : row.cu);
-        info.gradeLabel = this.gradeField === "fe" ? "Fe %" : this.gradeField === "au" ? "Au g/t" : "Cu %";
+        const imported = this.imports.find(source=>source.mesh===hit.object);
+        const field = hit.object.userData.importMetal;
+        if (imported) {
+          if (field) {
+            info.grade=Number(row[field]);
+            info.gradeLabel=field==="au"?"Au g/t":field==="fe"?"Fe %":"Cu %";
+          }
+        } else {
+          info.grade = Number(this.gradeField === "fe" ? row.fe : this.gradeField === "au" ? row.au : row.cu);
+          info.gradeLabel = this.gradeField === "fe" ? "Fe %" : this.gradeField === "au" ? "Au g/t" : "Cu %";
+        }
         info.lithology = String(row.lithology ?? "");
         info.easting = Number(row.x);
         info.northing = Number(row.y);
@@ -1001,6 +1031,8 @@ export class MineViewer {
   }
 
   private clearScene(): void {
+    this.imports=[];
+    this.events.onImports?.([]);
     this.layers = [];
     this.blocks = [];
     this.blockMesh = null;
@@ -1127,6 +1159,7 @@ export class MineViewer {
   }
 
   private applyLayerColor(layer: LayerRecord): void {
+    if (this.imports.some(item=>item.id===layer.id)) return;
     if (layer.id === "blocks" && this.blockMesh) {
       recolorBlocks(this.blockMesh, this.blocks, this.gradeField);
       return;
