@@ -108,6 +108,48 @@ def test_dxf_import_endpoint():
     assert res.json()["layerCount"] >= 1
 
 
+def test_ready_and_security_headers():
+    ready = client.get("/api/v1/ready")
+    assert ready.status_code == 200
+    assert ready.json()["ok"] is True
+    assert ready.json()["checks"]["duckdb"] is True
+    health = client.get("/api/v1/health")
+    assert health.headers["x-content-type-options"] == "nosniff"
+    assert health.headers["x-frame-options"] == "SAMEORIGIN"
+    assert health.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_upload_validation_rejects_empty_file():
+    res = client.post("/api/v1/import/las", files={"file": ("empty.las", b"", "application/octet-stream")})
+    assert res.status_code == 400
+
+
+def test_license_issue_activate_and_reject_tampered_or_expired():
+    from app.licensing import issue_license, reset_license_state, verify_license
+
+    reset_license_state()
+    current = client.get("/api/v1/license")
+    assert current.status_code == 200
+    assert current.json()["tier"] == "trial"
+
+    key = issue_license("Erdenet Mining", "enterprise", 50, 365)
+    verified = verify_license(key)
+    assert verified["org"] == "Erdenet Mining"
+    activated = client.post("/api/v1/license/activate", json={"key": key})
+    assert activated.status_code == 200
+    assert activated.json()["tier"] == "enterprise"
+    assert "custom_branding" in activated.json()["features"]
+
+    tampered = key[:-2] + ("A" if key[-2] != "A" else "B") + key[-1]
+    denied = client.post("/api/v1/license/activate", json={"key": tampered})
+    assert denied.status_code == 400
+
+    expired = issue_license("Old Co", "pro", 5, -1)
+    expired_res = client.post("/api/v1/license/activate", json={"key": expired})
+    assert expired_res.status_code == 400
+    reset_license_state()
+
+
 def test_gis_timeline_compare_audit():
     assert client.get("/api/v1/gis").json()["features"]
     assert len(client.get("/api/v1/timeline").json()["items"]) == 5

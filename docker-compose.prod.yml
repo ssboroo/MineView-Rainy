@@ -1,0 +1,37 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mineview}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mineview}
+      POSTGRES_DB: ${POSTGRES_DB:-mineview}
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mineview"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    environment:
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://mineview:mineview@postgis:5432/mineview}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      MINEVIEW_LICENSE_KEY: ${MINEVIEW_LICENSE_KEY:-}
+      MINEVIEW_LICENSE_SECRET: ${MINEVIEW_LICENSE_SECRET:-mineview-license-dev}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgis:
+        condition: service_healthy
+    volumes:
+      - app_data:/app/backend/data
+
+volumes:
+  postgis_data:
+  app_data:

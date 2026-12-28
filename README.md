@@ -71,3 +71,10 @@ The workspace uses a 48px top bar, collapsible 272px / 304px sidebars, and a bot
 - `GET /api/v1/audit`
 
 Generate a test key from the Enterprise API modal.
+
+## License
+
+MineView Cloud is proprietary commercial software. See [LICENSE](LICENSE) and [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md).
+Third-party components are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Activate a signed key from the Enterprise modal or `POST /api/v1/license/activate`.
+When no key is configured, the app runs as Trial / Evaluation.

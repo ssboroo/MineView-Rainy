@@ -232,12 +232,43 @@ export class MineViewer {
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.anim);
+    this.disposeObject(this.root);
+    this.disposeObject(this.overlay);
+    this.disposeObject(this.gisGroup);
+    this.disposeObject(this.compareGroup);
+    if (this.scene.background instanceof CanvasTexture) this.scene.background.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     window.removeEventListener("resize", this.resize);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
   }
+
+  private disposeObject(root: Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as Mesh;
+      const geometry = mesh.geometry;
+      if (geometry) {
+        geometry.disposeBoundsTree?.();
+        geometry.dispose();
+      }
+      const material = mesh.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material?.dispose();
+    });
+    root.clear();
+  }
+
+  private onContextLost = (event: Event): void => {
+    event.preventDefault();
+    cancelAnimationFrame(this.anim);
+  };
+
+  private onContextRestored = (): void => {
+    if (!this.disposed) this.loop();
+  };
 
   resize = (): void => {
     const parent = this.canvas.parentElement;
@@ -557,6 +588,8 @@ export class MineViewer {
     window.addEventListener("resize", this.resize);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
+    this.canvas.addEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.addEventListener("webglcontextrestored", this.onContextRestored);
   }
 
   private loop = (): void => {
@@ -814,8 +847,8 @@ export class MineViewer {
     this.blockMesh = null;
     this.measurePts = [];
     this.annotations = [];
-    this.root.clear();
-    this.overlay.clear();
+    this.disposeObject(this.root);
+    this.disposeObject(this.overlay);
     this.events.onResources?.(null);
     this.events.onSelect?.(null);
     this.events.onMeasure?.(null);

@@ -166,6 +166,20 @@ const dict = {
   bvhOn: { mn: "асаалттай", en: "on", ru: "вкл", zh: "开", es: "sí", fr: "oui" },
   bvhOff: { mn: "унтраалттай", en: "off", ru: "выкл", zh: "关", es: "no", fr: "non" },
   mineSite: { mn: "Уурхайн талбай", en: "Mine site", ru: "Участок", zh: "矿区", es: "Sitio minero", fr: "Site minier" },
+  recoverView: { mn: "Дахин ачаалах", en: "Reload view", ru: "Перезагрузить", zh: "重新加载", es: "Recargar", fr: "Recharger" },
+  viewFailed: { mn: "3D харагдац ачаалж чадсангүй", en: "The 3D view failed to load", ru: "Не удалось загрузить 3D", zh: "三维视图加载失败", es: "No se pudo cargar la vista 3D", fr: "Échec du chargement 3D" },
+  uploadFailed: { mn: "Файл оруулахад алдаа гарлаа", en: "File upload failed", ru: "Ошибка загрузки файла", zh: "文件上传失败", es: "Error al subir el archivo", fr: "Échec du téléversement" },
+  networkFailed: { mn: "Сүлжээний алдаа", en: "Network request failed", ru: "Сетевая ошибка", zh: "网络请求失败", es: "Error de red", fr: "Erreur réseau" },
+  licenseTitle: { mn: "Лиценз", en: "License", ru: "Лицензия", zh: "许可证", es: "Licencia", fr: "Licence" },
+  licenseTier: { mn: "Түвшин", en: "Tier", ru: "Уровень", zh: "级别", es: "Nivel", fr: "Niveau" },
+  licenseOrg: { mn: "Байгууллага", en: "Organization", ru: "Организация", zh: "机构", es: "Organización", fr: "Organisation" },
+  licenseSeats: { mn: "Суудал", en: "Seats", ru: "Места", zh: "席位", es: "Puestos", fr: "Sièges" },
+  licenseExpires: { mn: "Дуусах хугацаа", en: "Expires", ru: "Срок", zh: "到期", es: "Caduca", fr: "Expiration" },
+  licenseFeatures: { mn: "Боломжууд", en: "Features", ru: "Функции", zh: "功能", es: "Funciones", fr: "Fonctions" },
+  licenseActivate: { mn: "Лиценз идэвхжүүлэх", en: "Activate license", ru: "Активировать лицензию", zh: "激活许可证", es: "Activar licencia", fr: "Activer la licence" },
+  licenseKey: { mn: "Лицензийн түлхүүр", en: "License key", ru: "Ключ лицензии", zh: "许可证密钥", es: "Clave de licencia", fr: "Clé de licence" },
+  licenseInvalid: { mn: "Лицензийн түлхүүр буруу эсвэл хугацаа дууссан", en: "License key is invalid or expired", ru: "Ключ недействителен или истёк", zh: "许可证无效或已过期", es: "La licencia no es válida o caducó", fr: "Licence invalide ou expirée" },
+  licenseActive: { mn: "Лиценз идэвхжлээ", en: "License activated", ru: "Лицензия активирована", zh: "许可证已激活", es: "Licencia activada", fr: "Licence activée" },
 } as const;
 
 export type I18nKey = keyof typeof dict;
