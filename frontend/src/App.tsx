@@ -52,6 +52,8 @@ import type {
 import { convertLength, convertMass, convertVolume, goldGrade, lengthUnit, massUnit } from "./units";
 import { MineViewer, type PerfStats } from "./viewer/MineViewer";
 import { fileToStored, storedToFile } from "./viewer/loaders/files";
+import { applyAiAction } from "./lib/aiActions";
+import { formatGrade, formatNsr, formatTonnes } from "./lib/geologyFormat";
 
 const CesiumView = lazy(() => import("./engines/CesiumView"));
 const VtkView = lazy(() => import("./engines/VtkView"));
@@ -160,10 +162,20 @@ export default function App() {
   const [viewEpoch, setViewEpoch] = useState(0);
   const [license, setLicense] = useState<{ tier: string; org: string; seats: number; expires_at: string; features: string[] } | null>(null);
   const [licenseKey, setLicenseKey] = useState("");
+  const [geology, setGeology] = useState<Record<string, unknown> | null>(null);
+  const [nsr, setNsr] = useState<Record<string, unknown> | null>(null);
+  const [swath, setSwath] = useState<Record<string, unknown> | null>(null);
+  const [aiResult, setAiResult] = useState<Record<string, unknown> | null>(null);
+  const [sqlOpen, setSqlOpen] = useState(false);
+  const [watermark, setWatermark] = useState("");
+  const [maxViews, setMaxViews] = useState("");
+  const [importReport, setImportReport] = useState<Record<string, unknown> | null>(null);
+  const [cuPrice, setCuPrice] = useState(8500);
+  const [auPrice, setAuPrice] = useState(2300);
   const uploadedRef = useRef<File[]>([]);
 
-  const readOnly = Boolean(shareId) && shareRoleActive === "viewer";
-  const canComment = !shareId || shareRoleActive !== "viewer";
+  const readOnly = Boolean(shareId) && (shareRoleActive === "viewer" || shareRoleActive === "view_only");
+  const canComment = !shareId || shareRoleActive === "comment" || shareRoleActive === "commenter" || shareRoleActive === "editor" || shareRoleActive === "download_report";
   const crs = CRS.find((item) => item.epsg === epsg) ?? CRS[0];
   const viewer = () => viewerRef.current;
 
@@ -191,6 +203,10 @@ export default function App() {
   useEffect(() => {
     persistLang(lang);
   }, [lang]);
+
+  useEffect(() => {
+    if (rightTab === "geology") void loadGeology();
+  }, [rightTab, cuPrice, auPrice]);
 
   useEffect(() => {
     localStorage.setItem("mineview.units", units);
@@ -241,9 +257,11 @@ export default function App() {
           setShareRoleActive((record.role as ShareRole) || "viewer");
           if (record.lang) setLang(record.lang);
           await applyShare(instance, record.payload);
+          if (record.watermark) setWatermark(String(record.watermark));
         } else {
           await instance.loadProject("openpit");
         }
+        void instance.refreshOctree();
         const gisData = await fetch("/api/v1/gis").then((r) => r.json());
         instance.addGisOverlays(gisData);
         setGis(gisData);
@@ -373,6 +391,10 @@ export default function App() {
       setProjectId("custom");
       setLayers(instance.getLayers());
       setStatus(list.map((f) => f.name).join(", "));
+      const form = new FormData();
+      form.append("file", list[0]);
+      const report = await fetch("/api/v1/import/validate", { method: "POST", body: form }).then((r) => r.json()).catch(() => null);
+      if (report) setImportReport(report);
     } catch (err) {
       setError(t(lang, "uploadFailed"));
       setToast(err instanceof Error ? err.message : t(lang, "uploadFailed"));
@@ -404,7 +426,9 @@ export default function App() {
         role: shareRole,
         passcode: passcode || undefined,
         lang,
-        viewOnly: shareRole === "viewer",
+        watermark: watermark || undefined,
+        maxViews: maxViews ? Number(maxViews) : undefined,
+        viewOnly: shareRole === "viewer" || shareRole === "view_only",
         payload: {
           projectId,
           camera: instance.getCameraState(),
@@ -432,16 +456,34 @@ export default function App() {
     });
     const data = await res.json();
     setAiLog((log) => [...log, data.answer]);
-    if (data.action?.type === "setCutoff") {
-      setCutoff(data.action.cutoff);
-      viewer()?.setCutoff(data.action.cutoff);
-      void refreshReport(data.action.cutoff, data.action.field);
+    setAiResult(data);
+    const actions = (data.actions as Array<Record<string, unknown>> | undefined) ?? (data.action ? [data.action] : []);
+    for (const action of actions) {
+      applyAiAction(action as never, {
+        setCutoff: (value) => { setCutoff(value); viewer()?.setCutoff(value); void refreshReport(value, gradeField); },
+        setGradeField: (field) => { setGradeField(field); viewer()?.setGradeField(field); },
+        highlightHole: (holeId) => viewer()?.highlightHole(holeId),
+        flyToHole: (holeId) => {
+          const hole = holes.find((item) => String(item.id) === holeId);
+          const collar = hole?.collar as { x: number; y: number; z: number } | undefined;
+          if (collar) viewer()?.flyToPoint(collar.x, collar.y, collar.z);
+        },
+        focusBench: (bench) => viewer()?.focusBench(bench),
+        setLayerVisible: (id, visible) => viewer()?.setLayerVisible(id, visible),
+        flyTo: (x, y, z) => viewer()?.flyToPoint(x, y, z),
+      });
     }
-    if (data.action?.type === "compare") {
-      setViewMode("compare");
-      const diff = await fetch(`/api/v1/compare?left=${encodeURIComponent(data.action.left)}&right=${encodeURIComponent(data.action.right)}`).then((r) => r.json());
-      setCompare(diff);
-    }
+  }
+
+  async function loadGeology() {
+    const [classified, nsrBody, swathBody] = await Promise.all([
+      fetch("/api/v1/geology/classify", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json()),
+      fetch("/api/v1/geology/nsr", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cuPrice, auPrice }) }).then((r) => r.json()),
+      fetch("/api/v1/geology/swath?gradeField=cu").then((r) => r.json()),
+    ]);
+    setGeology(classified);
+    setNsr(nsrBody);
+    setSwath(swathBody);
   }
 
   async function exportReport(format: "csv" | "json" | "parquet") {
@@ -539,7 +581,7 @@ export default function App() {
           ))}
         </div>
         {!readOnly && <Button onClick={() => setImportOpen(true)}><Upload className="h-3.5 w-3.5" />{t(lang, "upload")}</Button>}
-        <Button onClick={() => setAiOpen(true)}><Sparkles className="h-3.5 w-3.5" />AI</Button>
+        <Button onClick={() => setAiOpen(true)} aria-label={t(lang, "ai")}><Sparkles className="h-3.5 w-3.5" />AI</Button>
         <Button onClick={() => setApiOpen(true)}>API</Button>
         <Button variant="primary" onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
         <Tip label={theme === "dark" ? t(lang, "themeLight") : t(lang, "themeDark")}>
@@ -640,6 +682,8 @@ export default function App() {
             </ErrorBoundary>
           </Suspense>
           {shareId && <div className="absolute left-3 top-3 z-10 rounded-full border border-emerald-400/40 bg-emerald-950/80 px-2 py-1 text-[11px] text-emerald-200">{t(lang, "viewerMode")}</div>}
+          {watermark && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center text-4xl font-semibold text-white/15">{watermark}</div>}
+          {importReport && <div className="absolute bottom-10 left-3 z-10 rounded border border-[var(--line)] bg-[var(--card)] px-2 py-1 text-[11px]">{t(lang, "importReport")}: {String(importReport.format)} · {String(importReport.rowCount ?? 0)}</div>}
           <div className="absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
             <Compass className="h-5 w-5 text-rose-400" />
           </div>
@@ -724,6 +768,7 @@ export default function App() {
                   ["section", "tabSection"],
                   ["measure", "tabMeasure"],
                   ["report", "tabReport"],
+                  ["geology", "tabGeology"],
                 ] as const).map(([tab, key]) => (
                   <button key={tab} className={`rounded px-1.5 py-1 text-[11px] ${rightTab === tab ? "bg-[var(--hover)] text-[var(--text)]" : "text-[var(--muted)]"}`} onClick={() => setRightTab(tab)}>
                     {t(lang, key)}
@@ -871,6 +916,43 @@ export default function App() {
                     </div>
                   </div>
                 )}
+                {rightTab === "geology" && (
+                  <div className="space-y-3 text-xs">
+                    <button className="rounded border border-[var(--line)] px-2 py-1" onClick={() => void loadGeology()}>{t(lang, "tabGeology")}</button>
+                    <button className="ml-2 rounded border border-[var(--line)] px-2 py-1" onClick={() => void fetch("/api/v1/geology/composite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ benchLength: 10 }) }).then((r) => r.json()).then((body) => setStatus(`${t(lang, "runComposite")}: ${body.count}`))}>{t(lang, "runComposite")}</button>
+                    <button className="ml-2 rounded border border-[var(--line)] px-2 py-1" onClick={() => void fetch("/api/v1/geology/estimate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method: "kriging", limit: 12 }) }).then((r) => r.json()).then((body) => setStatus(`${t(lang, "runEstimate")}: ${body.mean?.toFixed?.(3) ?? ""}`))}>{t(lang, "runEstimate")}</button>
+                    <label className="block text-[var(--muted)]">Cu $/t <input className="ml-2 w-20 rounded border border-[var(--line)] bg-[var(--input)] px-1" type="number" value={cuPrice} onChange={(e) => setCuPrice(Number(e.target.value))} /></label>
+                    <label className="block text-[var(--muted)]">Au $/oz <input className="ml-2 w-20 rounded border border-[var(--line)] bg-[var(--input)] px-1" type="number" value={auPrice} onChange={(e) => setAuPrice(Number(e.target.value))} /></label>
+                    {geology && Array.isArray(geology.classes) && (
+                      <div>
+                        <div className="mb-1 font-medium">{t(lang, "jorcTitle")}</div>
+                        <table className="w-full text-[11px]">
+                          <thead><tr><th className="text-left">Class</th><th>t</th><th>Cu</th></tr></thead>
+                          <tbody>
+                            {(geology.classes as Array<{ class: string; tonnage: number; averageGrade: number }>).map((row) => (
+                              <tr key={row.class}><td>{row.class}</td><td className="text-right tabular">{formatTonnes(row.tonnage)}</td><td className="text-right">{formatGrade(row.averageGrade)}</td></tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    {nsr && (
+                      <div className="rounded border border-[var(--line)] p-2">
+                        <div className="font-medium">{t(lang, "nsrTitle")}</div>
+                        <div>NSR {formatNsr(Number(nsr.averageNsr || 0))}</div>
+                        <div>{formatTonnes(Number(nsr.oreTonnage || 0))} / SR {Number(nsr.strippingRatio || 0).toFixed(2)}</div>
+                      </div>
+                    )}
+                    {swath && Array.isArray((swath.eastWest as { blocks?: unknown[] })?.blocks) && (
+                      <div>
+                        <div className="mb-1 font-medium">{t(lang, "swathTitle")}</div>
+                        {((swath.eastWest as { blocks: Array<{ from: number; grade: number }> }).blocks).slice(0, 8).map((row) => (
+                          <div key={row.from} className="flex items-center gap-2"><span className="w-16 tabular">{row.from.toFixed(0)}</span><span className="h-2 rounded bg-amber-500" style={{ width: `${Math.min(100, row.grade * 80)}%` }} /></div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {viewMode === "pointcloud" && (
                   <div className="space-y-2">
                     <Select value={pcColor} onValueChange={(value) => setPcColor(value as typeof pcColor)} options={[{ value: "elevation", label: t(lang, "colorElevationShort") }, { value: "rgb", label: t(lang, "colorRgb") }, { value: "intensity", label: t(lang, "colorIntensity") }]} />
@@ -893,7 +975,7 @@ export default function App() {
         </div>
         <div>{t(lang, "statusTool")}: {toolLabel} · {t(lang, "statusSelection")}: {selection ? 1 : 0}</div>
         <div className="tabular">
-          FPS {perf ? perf.fps.toFixed(0) : "—"} · BVH {perf?.bvhEnabled ? t(lang, "bvhOn") : t(lang, "bvhOff")} · {t(lang, "arrowIpc")} · {storageProvider === "s3" ? t(lang, "storageS3") : t(lang, "storageLocal")}
+          FPS {perf ? perf.fps.toFixed(0) : "—"} · {t(lang, "drawCalls")} {perf?.drawCalls ?? "—"} · {t(lang, "triangles")} {perf?.triangles ?? "—"} · {t(lang, "octreeTiles")} {perf?.octreeTiles ?? 0} · LOD {perf?.lod ?? "—"} · BVH {perf?.bvhEnabled ? t(lang, "bvhOn") : t(lang, "bvhOff")} · {storageProvider === "s3" ? t(lang, "storageS3") : t(lang, "storageLocal")}
         </div>
       </footer>
 
@@ -926,9 +1008,9 @@ export default function App() {
             {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => setNeedPasscode(false)}>{t(lang, "save")}</Button></>)}
             {pendingPin && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || t(lang, "annotations"), comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
             {importOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div><div className="mt-2 flex flex-wrap gap-1">{item.samples.map((name) => <Button key={name} size="sm" onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</Button>)}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
-            {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
+            {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "view_only", label: t(lang, "roleViewOnly") }, { value: "measure_and_slice", label: t(lang, "roleMeasure") }, { value: "comment", label: t(lang, "roleComment") }, { value: "download_report", label: t(lang, "roleDownload") }, { value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={watermark} onChange={(e) => setWatermark(e.target.value)} placeholder={t(lang, "watermark")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder={t(lang, "maxViews")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {apiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-[var(--muted)]">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><div className="mb-2 font-medium">{t(lang, "licenseTitle")}</div>{license && <div className="space-y-1 text-[var(--muted)]"><div>{t(lang, "licenseTier")}: {license.tier}</div><div>{t(lang, "licenseOrg")}: {license.org}</div><div>{t(lang, "licenseSeats")}: {license.seats}</div><div>{t(lang, "licenseExpires")}: {license.expires_at}</div><div>{t(lang, "licenseFeatures")}: {license.features.join(", ")}</div></div>}<input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={licenseKey} onChange={(e) => setLicenseKey(e.target.value)} placeholder={t(lang, "licenseKey")} /><Button className="mt-2" variant="primary" onClick={async () => { const res = await fetch("/api/v1/license/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: licenseKey }) }); if (!res.ok) { setToast(t(lang, "licenseInvalid")); return; } setLicense(await res.json()); setToast(t(lang, "licenseActive")); }}>{t(lang, "licenseActivate")}</Button></div><Button className="mt-3" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
-            {aiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "ai")}</h2><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}<Button className="mt-3" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}
+            {aiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "ai")}</h2><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}{aiResult && Array.isArray(aiResult.table) && (<table className="mt-2 w-full text-[11px]"><tbody>{(aiResult.table as Array<Record<string, unknown>>).slice(0, 6).map((row, i) => <tr key={i}>{Object.values(row).slice(0, 4).map((cell, j) => <td key={j} className="border-t border-[var(--line)] px-1 py-0.5">{String(cell)}</td>)}</tr>)}</tbody></table>)}{aiResult?.sql ? <button className="mt-2 rounded border border-[var(--line)] px-2 py-1 text-[11px]" onClick={() => setSqlOpen((v) => !v)}>{t(lang, "sqlBadge")}</button> : null}{sqlOpen && aiResult?.sql ? <pre className="mt-2 overflow-auto rounded bg-[var(--card)] p-2 text-[11px]">{String(aiResult.sql)}</pre> : null}<div className="mt-2 flex flex-wrap gap-1">{((aiResult?.actions as Array<{ type: string }>) ?? []).map((action, i) => <button key={i} className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[11px]" onClick={() => applyAiAction(action as never, { setCutoff: (value) => { setCutoff(value); viewer()?.setCutoff(value); }, highlightHole: (id) => viewer()?.highlightHole(id), flyToHole: (id) => { const hole = holes.find((item) => String(item.id) === id); const collar = hole?.collar as { x: number; y: number; z: number } | undefined; if (collar) viewer()?.flyToPoint(collar.x, collar.y, collar.z); }, focusBench: (bench) => viewer()?.focusBench(bench), setLayerVisible: (id, visible) => viewer()?.setLayerVisible(id, visible) })}>{t(lang, "actionChip")}: {action.type}</button>)}</div><Button className="mt-3" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}
             {helpOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "shortcuts")}</h2><p className="text-xs">R · M · C · A · ⌘K</p><Button className="mt-3" onClick={() => setHelpOpen(false)}>{t(lang, "close")}</Button></>)}
           </div>
         </div>

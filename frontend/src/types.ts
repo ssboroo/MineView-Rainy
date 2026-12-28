@@ -2,7 +2,7 @@ export type Lang = "mn" | "en" | "ru" | "zh" | "es" | "fr";
 export type UnitSystem = "metric" | "imperial";
 export type ViewMode = "local" | "globe" | "pointcloud" | "scientific" | "compare";
 export type MeasureMode = "distance" | "area" | "volume";
-export type ShareRole = "viewer" | "commenter" | "editor";
+export type ShareRole = "viewer" | "commenter" | "editor" | "view_only" | "measure_and_slice" | "comment" | "download_report";
 export type ProjectId = "openpit" | "underground" | "exploration" | "custom";
 export type DisplayMode = "solid" | "wireframe" | "xray" | "elevation" | "grade";
 export type ColorBy = "default" | "elevation" | "grade" | "lithology";
@@ -71,6 +71,7 @@ export interface HoverReadout {
   lithology?: string;
   depth?: number;
   holeId?: string;
+  blockId?: string;
 }
 
 export interface SelectionInfo extends HoverReadout {
