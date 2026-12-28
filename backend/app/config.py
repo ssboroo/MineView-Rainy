@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
-    app_name: str = "MineView Cloud"
+    app_name: str = "MineView Rainy"
+    mineview_production: bool = False
     storage_provider: str = "local"
     database_url: str = ""
     sqlite_path: str = str(ROOT / "data" / "mineview.sqlite")
@@ -27,6 +28,11 @@ class Settings(BaseSettings):
     mineview_license_key: str = ""
     mineview_license_secret: str = "mineview-license-dev"
     serve_frontend: bool = True
+    mineview_jwt_secret: str = ""
+    mineview_require_auth: bool = False
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4o-mini"
 
 
 @lru_cache

@@ -12,7 +12,7 @@
     "cesium": "node scripts/copy-cesium.mjs",
     "typecheck": "npm --prefix frontend run typecheck",
     "build": "npm --prefix frontend run build",
-    "test": "cd backend && python3 -m pytest -q",
+    "test": "cd backend && python3 -m pytest -q && npm --prefix frontend test",
     "start": "cd backend && PYTHONPATH=. python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000"
   },
   "devDependencies": {

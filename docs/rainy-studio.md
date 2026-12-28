@@ -19,3 +19,14 @@ Use the layered bench mark from [favicon.svg](../frontend/public/favicon.svg) fo
 
 ![Presentation cover](rainy-cover.jpg)
 ![Split view](rainy-split.jpg)
+
+## Production profile
+
+Use one organization per deployment with a new PostGIS database. Do not reuse a demo database. The root route is the public landing page. The private workspace is at /app. Production share links require a signed-in account. Viewer accounts can read, engineers can submit analyses and modify project data, and administrator accounts manage users, API keys and license activation. Project-level tenant isolation is not provided.
+
+1. Supply POSTGRES_PASSWORD and DATABASE_URL for the same PostGIS instance. Use the postgresql+psycopg scheme. Supply separate, randomly generated MINEVIEW_JWT_SECRET, LOCAL_SIGNING_SECRET and MINEVIEW_LICENSE_SECRET values of at least 32 characters via the deployment secret store. Preserve the license issuer secret where applicable. Set PUBLIC_BASE_URL to the HTTPS origin with no trailing slash.
+2. Run docker compose -f docker-compose.prod.yml config --quiet, then docker compose -f docker-compose.prod.yml up -d --build. The app binds to loopback. Terminate TLS and forward the original host and scheme at the trusted proxy. Do not expose the development compose service.
+3. Run docker compose -f docker-compose.prod.yml exec app python backend/scripts/create_admin.py from the host console for the first administrator. Provision staff via the authenticated registration API. Set VITE_TERRAIN_URL at frontend build time if a terrain service is available.
+4. Check /api/v1/ready, sign-in and sign-out, a non-admin account, import, and storage persistence after restarting. Exercise backup restoration on isolated infrastructure before accepting real customer data. Validate site coordinates, reporting accuracy and workload size on representative models before permitting commercial use.
+
+The production profile does not deploy infrastructure, start billing, or certify geological results.

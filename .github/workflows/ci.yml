@@ -23,9 +23,10 @@ jobs:
         run: npm --prefix frontend ci
       - name: Backend tests
         run: cd backend && python -m pytest -q
-      - name: Frontend typecheck and build
+      - name: Frontend typecheck, unit tests, and build
         run: |
           npm --prefix frontend run typecheck
+          npm --prefix frontend test
           npm --prefix frontend run build
       - name: License compliance
         run: python scripts/check_licenses.py

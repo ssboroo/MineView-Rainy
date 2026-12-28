@@ -10,7 +10,7 @@ import pandas as pd
 import pyarrow as pa
 
 from .config import get_settings
-from .octree import OctreeNode, build_octree, lod_indices
+from .octree import OctreeNode, OctreeTileStore, bbox_sql, build_octree, lod_indices
 
 
 class AnalyticsEngine:
@@ -27,6 +27,8 @@ class AnalyticsEngine:
         except Exception:
             self.spatial = False
         self.octrees: dict[str, dict[str, OctreeNode]] = {}
+        self.tiles = OctreeTileStore(Path(get_settings().local_data_dir) / "octree")
+        self.extra_tables: dict[str, str] = {}
         self._ensure_sample()
 
     def _ensure_sample(self) -> None:
@@ -47,12 +49,20 @@ class AnalyticsEngine:
             drill_cols = {row[0] for row in self.con.execute("DESCRIBE drill_openpit").fetchall()}
         if "drill_openpit" not in tables or "rid" not in drill_cols:
             self._write_table("drill_openpit", self._sample_drill())
+        tables = {row[0] for row in self.con.execute("SHOW TABLES").fetchall()}
+        if "collars_openpit" not in tables:
+            self._write_table("collars_openpit", self._sample_collars())
+        if "assays_openpit" not in tables:
+            self._write_table("assays_openpit", self._sample_assays())
+        if "surveys_openpit" not in tables:
+            self._write_table("surveys_openpit", self._sample_surveys())
         for dataset_id, table in (
             ("openpit-blocks", "blocks_openpit"),
             ("openpit-points", "points_openpit"),
         ):
-            frame = self.con.execute(f"SELECT rid, x, y, z FROM {table} ORDER BY rid").df()
+            frame = self.con.execute(f"SELECT * FROM {table} ORDER BY rid").df()
             self.octrees[dataset_id] = build_octree(frame[["x", "y", "z"]].to_numpy())
+            self.tiles.persist(dataset_id, self.octrees[dataset_id], frame)
 
     def _write_table(self, name: str, frame: pd.DataFrame) -> None:
         parquet = Path(get_settings().local_data_dir) / f"{name}.parquet"
@@ -136,22 +146,161 @@ class AnalyticsEngine:
                     )
         return pd.DataFrame(rows)
 
+    def _sample_collars(self) -> pd.DataFrame:
+        rows = []
+        for i, x in enumerate(range(451920, 452090, 40)):
+            for j, y in enumerate(range(5311920, 5312090, 40)):
+                rows.append({"hole_id": f"CU-{i}{j}", "x": float(x), "y": float(y), "z": 1280.0, "depth": 140.0})
+        return pd.DataFrame(rows)
+
+    def _sample_surveys(self) -> pd.DataFrame:
+        rows = []
+        for hole in self._sample_collars()["hole_id"]:
+            rows.append({"hole_id": hole, "depth": 0.0, "azimuth": 20.0, "dip": -75.0})
+            rows.append({"hole_id": hole, "depth": 140.0, "azimuth": 20.0, "dip": -75.0})
+        return pd.DataFrame(rows)
+
+    def _sample_assays(self) -> pd.DataFrame:
+        drill = self._sample_drill()
+        rows = []
+        for hole, group in drill.groupby("hole_id"):
+            group = group.sort_values("depth")
+            prev = 0.0
+            for rec in group.itertuples(index=False):
+                rows.append(
+                    {
+                        "hole_id": hole,
+                        "from": prev,
+                        "to": float(rec.depth) + 5.0,
+                        "cu": float(rec.cu),
+                        "au": float(rec.cu) * 1.15,
+                        "lithology": rec.lithology,
+                        "x": float(rec.x),
+                        "y": float(rec.y),
+                        "z": float(rec.z),
+                    }
+                )
+                prev = float(rec.depth) if rec.depth else prev + 5
+        return pd.DataFrame(rows)
+
     def table_for(self, dataset_id: str) -> str:
         mapping = {
             "openpit-blocks": "blocks_openpit",
             "openpit-points": "points_openpit",
             "openpit-drill": "drill_openpit",
+            **self.extra_tables,
         }
         if dataset_id not in mapping:
             raise KeyError(dataset_id)
         return mapping[dataset_id]
 
+    def blocks_frame(self) -> pd.DataFrame:
+        with self.lock:
+            return self.con.execute("SELECT * FROM blocks_openpit").df()
+
+    def collars_frame(self) -> pd.DataFrame:
+        with self.lock:
+            return self.con.execute("SELECT * FROM collars_openpit").df()
+
+    def assays_frame(self) -> pd.DataFrame:
+        with self.lock:
+            return self.con.execute("SELECT * FROM assays_openpit").df()
+
+    def register_imported(self, dataset_id: str, frame: pd.DataFrame, kind: str = "blocks") -> str:
+        table = "ds_" + "".join(ch if ch.isalnum() else "_" for ch in dataset_id)
+        work = frame.copy()
+        rename = {}
+        for col in work.columns:
+            low = str(col).lower()
+            if low in {"x", "easting", "xc", "xcentre"}:
+                rename[col] = "x"
+            elif low in {"y", "northing", "yc", "ycentre"}:
+                rename[col] = "y"
+            elif low in {"z", "elevation", "zc", "zcentre", "rl"}:
+                rename[col] = "z"
+        work = work.rename(columns=rename)
+        work = work.loc[:, ~work.columns.duplicated(keep="last")]
+        for axis in ("x", "y", "z"):
+            if axis in work.columns:
+                work[axis] = pd.to_numeric(work[axis], errors="coerce")
+        work = work.dropna(subset=["x", "y", "z"])
+        for axis in ("x", "y", "z"):
+            if axis not in work.columns:
+                work[axis] = 0.0
+        if "cu" not in work.columns:
+            work["cu"] = 0.0
+        self._write_table(table, work)
+        self.extra_tables[dataset_id] = table
+        coords = self.con.execute(f"SELECT * FROM {table} ORDER BY rid").df()
+        self.octrees[dataset_id] = build_octree(coords[["x", "y", "z"]].to_numpy())
+        self.tiles.persist(dataset_id, self.octrees[dataset_id], coords)
+        return table
+
+    def octree_manifest(self, dataset_id: str) -> dict:
+        if dataset_id not in self.octrees:
+            raise KeyError(dataset_id)
+        manifest = self.tiles.load_manifest(dataset_id)
+        if manifest:
+            return manifest
+        nodes = self.octrees[dataset_id]
+        return {
+            "datasetId": dataset_id,
+            "root": "r",
+            "totalBlocks": sum(len(n.indices) for n in nodes.values() if not n.children),
+            "lodLevels": [0, 1, 2, 3],
+            "nodes": [n.to_dict() for n in nodes.values()],
+        }
+
+    def octree_tile(self, dataset_id: str, node_id: str, lod=None, max_points=None, cutoff=None, grade_field: str = "cu") -> pa.Table:
+        if dataset_id not in self.octrees:
+            raise KeyError(dataset_id)
+        try:
+            return self.tiles.load_tile(dataset_id, node_id, lod=lod, max_points=max_points, cutoff=cutoff, grade_field=grade_field)
+        except KeyError:
+            return self.node_table(dataset_id, node_id, str(lod or "full"))
+
+    def list_blocks(
+        self,
+        dataset_id: str,
+        min_x=None,
+        max_x=None,
+        min_y=None,
+        max_y=None,
+        min_z=None,
+        max_z=None,
+        limit: int = 500,
+        offset: int = 0,
+        cursor: int | None = None,
+    ) -> dict:
+        table = self.table_for(dataset_id)
+        where = bbox_sql(min_x, max_x, min_y, max_y, min_z, max_z)
+        if cursor is not None:
+            where += f" AND rid > {int(cursor)}"
+        limit = max(1, min(int(limit), 5000))
+        offset = max(0, int(offset))
+        sql = f"SELECT * FROM {table} WHERE {where} ORDER BY rid LIMIT {limit} OFFSET {0 if cursor is not None else offset}"
+        count_sql = f"SELECT COUNT(*) FROM {table} WHERE {bbox_sql(min_x, max_x, min_y, max_y, min_z, max_z)}"
+        with self.lock:
+            frame = self.con.execute(sql).df()
+            total = int(self.con.execute(count_sql).fetchone()[0])
+        rows = frame.to_dict(orient="records")
+        next_cursor = int(rows[-1]["rid"]) if rows and "rid" in rows[-1] else None
+        return {
+            "datasetId": dataset_id,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "cursor": cursor,
+            "nextCursor": next_cursor,
+            "items": rows,
+            "pruning": "duckdb-bbox",
+        }
+
     def query(self, dataset_id: str, payload: dict) -> dict:
         with self.lock:
             return self._query(dataset_id, payload)
 
-    def _query(self, dataset_id: str, payload: dict) -> dict:
-        table = self.table_for(dataset_id)
+    def _filters(self, table: str, payload: dict) -> str:
         cutoff = float(payload.get("cutoff", 0.0))
         grade_field = payload.get("gradeField", "cu")
         bbox = payload.get("bbox")
@@ -165,28 +314,35 @@ class AnalyticsEngine:
             if payload.get(extra) is not None and table == "blocks_openpit":
                 clauses.append(f"{field} >= {float(payload[extra])}")
         stage = payload.get("stage")
-        if stage and table == "blocks_openpit" and stage != "2026 Q2":
+        if stage and table == "blocks_openpit":
             order = ["2024 Q1", "2024 Q3", "2025 Q1", "2025 Q4", "2026 Q2"]
             if stage in order:
                 mined_before = order[: order.index(stage) + 1]
                 allowed = ",".join(f"'{s}'" for s in mined_before)
                 # At a stage, show remaining plus blocks mined after this stage.
-                clauses.append(f"(mined_period = 'remaining' OR mined_period NOT IN ({allowed}) OR mined_period = '{stage}')")
+                clauses.append(f"(mined_period = 'remaining' OR mined_period NOT IN ({allowed}))")
         elif table == "points_openpit":
             clauses.append(f"cu >= {cutoff}")
         if bbox and len(bbox) == 6:
-            xmin, ymin, z0, xmax, ymax, z1 = bbox
+            xmin, ymin, z0, xmax, ymax, z1 = map(float, bbox)
             clauses.append(f"x BETWEEN {xmin} AND {xmax} AND y BETWEEN {ymin} AND {ymax} AND z BETWEEN {z0} AND {z1}")
         if zmin is not None:
             clauses.append(f"z >= {float(zmin)}")
         if zmax is not None:
             clauses.append(f"z <= {float(zmax)}")
         if lithology and table != "points_openpit":
+            lithology = str(lithology).replace("'", "''")
             clauses.append(f"lithology = '{lithology}'")
         polygon = payload.get("polygon")
         if polygon and table == "blocks_openpit":
             clauses.append(self._polygon_clause(polygon))
-        where = " AND ".join(clauses)
+        return " AND ".join(clauses)
+
+    def _query(self, dataset_id: str, payload: dict) -> dict:
+        cutoff = float(payload.get("cutoff", 0.0))
+        table = self.table_for(dataset_id)
+        grade_field = payload.get("gradeField", "cu")
+        where = self._filters(table, payload)
         if table == "blocks_openpit":
             sql = f"""
             SELECT
@@ -464,12 +620,8 @@ class AnalyticsEngine:
     def export_parquet(self, dataset_id: str, payload: dict | None = None) -> bytes:
         table = self.table_for(dataset_id)
         with self.lock:
-            frame = self.con.execute(f"SELECT * FROM {table}").df()
-        if payload and payload.get("polygon") and table == "blocks_openpit":
-            ring = [(float(p[0]), float(p[1])) for p in payload["polygon"]]
-            if ring and ring[0] != ring[-1]:
-                ring.append(ring[0])
-            frame = frame[frame.apply(lambda row: _point_in_ring(float(row.x), float(row.y), ring), axis=1)]
+            where = self._filters(table, payload) if payload else "1=1"
+            frame = self.con.execute(f"SELECT * FROM {table} WHERE {where}").df()
         sink = pa.BufferOutputStream()
         arrow = pa.Table.from_pandas(frame, preserve_index=False)
         metadata = dict(arrow.schema.metadata or {})

@@ -6,3 +6,7 @@
 backend/data
 *.duckdb
 *.sqlite
+.env
+.env.*
+**/.env
+**/.env.*

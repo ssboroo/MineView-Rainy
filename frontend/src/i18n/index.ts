@@ -12,6 +12,10 @@ export const LANGS: Array<{ id: Lang; label: string }> = [
 ];
 
 const dict = {
+  loginFailed: {"mn": "Нэвтэрч чадсангүй", "en": "Sign-in failed", "zh": "登录失败", "fr": "Échec de connexion", "ru": "Ошибка входа", "es": "Error de acceso", "de": "Anmeldung fehlgeschlagen", "pt": "Falha no acesso"},
+  logout: {"mn": "Гарах", "en": "Sign out", "zh": "退出", "fr": "Déconnexion", "ru": "Выйти", "es": "Salir", "de": "Abmelden", "pt": "Sair"},
+  password: {"mn": "Нууц үг", "en": "Password", "zh": "密码", "fr": "Mot de passe", "ru": "Пароль", "es": "Contraseña", "de": "Passwort", "pt": "Senha"},
+  login: {"mn": "Нэвтрэх", "en": "Sign in", "zh": "登录", "fr": "Connexion", "ru": "Войти", "es": "Entrar", "de": "Anmelden", "pt": "Entrar"},
   copper: {"mn": "Зэсийн орд", "en": "Copper deposit", "zh": "铜矿床", "fr": "Gisement de cuivre", "ru": "Медное месторождение", "es": "Yacimiento de cobre", "de": "Kupferlagerstätte", "pt": "Jazida de cobre"},
   satellite: {"mn": "Хиймэл дагуул", "en": "Satellite", "zh": "卫星", "fr": "Satellite", "ru": "Спутник", "es": "Satélite", "de": "Satellit", "pt": "Satélite"},
   cover: {"mn": "Нүүр зураг", "en": "Cover", "zh": "封面", "fr": "Couverture", "ru": "Обложка", "es": "Portada", "de": "Titelbild", "pt": "Capa"},
@@ -189,9 +193,47 @@ const dict = {
   licenseKey: { de: "Lizenzschlüssel", pt: "Chave de licença", mn: "Лицензийн түлхүүр", en: "License key", ru: "Ключ лицензии", zh: "许可证密钥", es: "Clave de licencia", fr: "Clé de licence" },
   licenseInvalid: { de: "Lizenz ungültig oder abgelaufen", pt: "Licença inválida ou expirada", mn: "Лицензийн түлхүүр буруу эсвэл хугацаа дууссан", en: "License key is invalid or expired", ru: "Ключ недействителен или истёк", zh: "许可证无效或已过期", es: "La licencia no es válida o caducó", fr: "Licence invalide ou expirée" },
   licenseActive: { de: "Lizenz aktiviert", pt: "Licença ativada", mn: "Лиценз идэвхжлээ", en: "License activated", ru: "Лицензия активирована", zh: "许可证已激活", es: "Licencia activada", fr: "Licence activée" },
+  landingTitle: { de: "Bergbaudaten in 3D erkunden", pt: "Explore dados de mineração em 3D", mn: "Уурхайн 3D өгөгдлийг үйлдвэрлэлийн түвшинд", en: "Production-grade 3D mine data", ru: "Промышленные 3D-данные рудника", zh: "生产级三维矿山数据", es: "Datos 3D mineros de producción", fr: "Données minières 3D de production" },
+  landingBody: { de: "Octree-Streaming, JORC, NSR, DuckDB-Assistent und Freigaben", pt: "Streaming Octree, JORC, NSR, assistente DuckDB e compartilhamento", mn: "Octree LOD, JORC нөөц, NSR, DuckDB AI туслах болон хуваалцах холбоосыг нэг студид.", en: "Octree LOD, JORC resources, NSR, DuckDB AI assistant, and share links in one studio.", ru: "Octree LOD, запасы JORC, NSR, ИИ DuckDB и ссылки в одной студии.", zh: "在同一工作室中提供 Octree LOD、JORC 资源、NSR、DuckDB AI 助手和共享链接。", es: "Octree LOD, recursos JORC, NSR, asistente DuckDB y enlaces en un solo estudio.", fr: "Octree LOD, ressources JORC, NSR, assistant DuckDB et liens dans un seul studio." },
+  landingOpen: { de: "Studio öffnen", pt: "Abrir estúdio", mn: "Студи нээх", en: "Open studio", ru: "Открыть студию", zh: "打开工作室", es: "Abrir estudio", fr: "Ouvrir le studio" },
+  landingDemo: { de: "Demo anfragen", pt: "Solicitar demonstração", mn: "Демо хүсэх", en: "Request a demo", ru: "Запросить демо", zh: "申请演示", es: "Pedir demo", fr: "Demander une démo" },
+  landingFeat1: { de: "Octree-LOD-Streaming", pt: "Streaming Octree LOD", mn: "Том өгөгдлийн Octree LOD урсгал", en: "Large-data Octree LOD streaming", ru: "Потоковая Octree LOD", zh: "大规模 Octree LOD 流式加载", es: "Streaming Octree LOD", fr: "Streaming Octree LOD" },
+  landingFeat2: { de: "JORC / NI 43-101 und NSR", pt: "JORC / NI 43-101 e NSR", mn: "JORC / NI 43-101 ангилал ба NSR", en: "JORC / NI 43-101 classification and NSR", ru: "Классификация JORC и NSR", zh: "JORC / NI 43-101 分类与 NSR", es: "Clasificación JORC y NSR", fr: "Classification JORC et NSR" },
+  landingFeat3: { de: "DuckDB SQL-Assistent", pt: "Assistente SQL DuckDB", mn: "Аюулгүй DuckDB SQL AI туслах", en: "Safe DuckDB SQL AI assistant", ru: "Безопасный SQL-помощник DuckDB", zh: "安全的 DuckDB SQL AI 助手", es: "Asistente SQL DuckDB seguro", fr: "Assistant SQL DuckDB sécurisé" },
+  landingFeat4: { de: "Freigaben mit Berechtigungen", pt: "Links com permissões", mn: "Эрхтэй хуваалцах холбоос", en: "Permissioned share links", ru: "Ссылки с правами доступа", zh: "带权限的共享链接", es: "Enlaces con permisos", fr: "Liens de partage avec droits" },
+  leadName: { de: "Name", pt: "Nome", mn: "Нэр", en: "Name", ru: "Имя", zh: "姓名", es: "Nombre", fr: "Nom" },
+  leadCompany: { de: "Unternehmen", pt: "Empresa", mn: "Компани", en: "Company", ru: "Компания", zh: "公司", es: "Empresa", fr: "Entreprise" },
+  leadMessage: { de: "Nachricht", pt: "Mensagem", mn: "Зурвас", en: "Message", ru: "Сообщение", zh: "留言", es: "Mensaje", fr: "Message" },
+  leadThanks: { de: "Anfrage erhalten", pt: "Solicitação recebida", mn: "Хүсэлтийг хүлээн авлаа", en: "Request received", ru: "Заявка получена", zh: "已收到申请", es: "Solicitud recibida", fr: "Demande reçue" },
+  tabGeology: { de: "Geologie", pt: "Geologia", mn: "Геологи", en: "Geology", ru: "Геология", zh: "地质", es: "Geología", fr: "Géologie" },
+  jorcTitle: { de: "JORC-Klassifizierung", pt: "Classificação JORC", mn: "JORC ангилал", en: "JORC classification", ru: "Классификация JORC", zh: "JORC 分类", es: "Clasificación JORC", fr: "Classification JORC" },
+  nsrTitle: { de: "NSR / Grenzgehalt", pt: "NSR / corte", mn: "NSR / хязгаар", en: "NSR / cutoff", ru: "NSR / борт", zh: "NSR / 边界品位", es: "NSR / corte", fr: "NSR / coupure" },
+  swathTitle: { de: "Streifendiagramm", pt: "Gráfico por faixas", mn: "Swath график", en: "Swath plot", ru: "Свэш-график", zh: "条带图", es: "Gráfico swath", fr: "Profil swath" },
+  runEstimate: { de: "IDW / Kriging berechnen", pt: "Executar IDW / Krigagem", mn: "IDW / Kriging тооцох", en: "Run IDW / Kriging", ru: "Запустить IDW / кригинг", zh: "运行 IDW / 克里金", es: "Ejecutar IDW / Kriging", fr: "Lancer IDW / krigeage" },
+  runComposite: { de: "Sohlenkomposit", pt: "Composição por bancada", mn: "Догол композит", en: "Bench composite", ru: "Композит уступа", zh: "台阶组合样", es: "Compuesto de banco", fr: "Composite de gradin" },
+  sqlBadge: { de: "SQL-Transparenz", pt: "Transparência SQL", mn: "SQL ил тод байдал", en: "SQL transparency", ru: "Прозрачность SQL", zh: "SQL 透明性", es: "Transparencia SQL", fr: "Transparence SQL" },
+  actionChip: { de: "3D-Aktion", pt: "Ação 3D", mn: "3D үйлдэл", en: "3D action", ru: "3D-действие", zh: "三维操作", es: "Acción 3D", fr: "Action 3D" },
+  octreeTiles: { de: "Octree-Kacheln", pt: "Blocos Octree", mn: "Octree хавтан", en: "Octree tiles", ru: "Тайлы Octree", zh: "Octree 瓦片", es: "Teselas Octree", fr: "Tuiles Octree" },
+  drawCalls: { de: "Zeichenaufrufe", pt: "Chamadas de desenho", mn: "Draw call", en: "Draw calls", ru: "Вызовы отрисовки", zh: "绘制调用", es: "Llamadas de dibujo", fr: "Appels de dessin" },
+  triangles: { de: "Dreiecke", pt: "Triângulos", mn: "Гурвалжин", en: "Triangles", ru: "Треугольники", zh: "三角面", es: "Triángulos", fr: "Triangles" },
+  roleViewOnly: { de: "Nur ansehen", pt: "Somente leitura", mn: "Зөвхөн үзэх", en: "View only", ru: "Только просмотр", zh: "仅查看", es: "Solo ver", fr: "Lecture seule" },
+  roleMeasure: { de: "Messen und schneiden", pt: "Medir e cortar", mn: "Хэмжих ба зүсэх", en: "Measure and slice", ru: "Замер и разрез", zh: "测量与剖面", es: "Medir y cortar", fr: "Mesurer et couper" },
+  roleComment: { de: "Kommentieren", pt: "Comentar", mn: "Сэтгэгдэл", en: "Comment", ru: "Комментарий", zh: "评论", es: "Comentar", fr: "Commenter" },
+  roleDownload: { de: "Bericht herunterladen", pt: "Baixar relatório", mn: "Тайлан татах", en: "Download report", ru: "Скачать отчёт", zh: "下载报告", es: "Descargar informe", fr: "Télécharger le rapport" },
+  watermark: { de: "Wasserzeichen", pt: "Marca d’água", mn: "Усан тэмдэг", en: "Watermark", ru: "Водяной знак", zh: "水印", es: "Marca de agua", fr: "Filigrane" },
+  maxViews: { de: "Maximale Aufrufe", pt: "Máximo de visualizações", mn: "Үзсэн тоо", en: "Max views", ru: "Лимит просмотров", zh: "最大查看次数", es: "Vistas máximas", fr: "Vues max" },
+  importReport: { de: "Importbericht", pt: "Relatório de importação", mn: "Импортын тайлан", en: "Import report", ru: "Отчёт импорта", zh: "导入报告", es: "Informe de importación", fr: "Rapport d'import" },
 } as const;
 
 export type I18nKey = keyof typeof dict;
+
+export function i18nKeys(): I18nKey[] {
+  return Object.keys(dict) as I18nKey[];
+}
+
+export function i18nEntry(key: I18nKey): Record<string, string> {
+  return dict[key];
+}
 
 export function t(lang: Lang, key: I18nKey): string {
   return dict[key][lang] ?? dict[key].en;

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import csv
 import io
+import json
+import zipfile
+from pathlib import Path
 from typing import Any
 
 import ezdxf
@@ -8,6 +12,7 @@ from ezdxf import recover
 import laspy
 import numpy as np
 import omf
+import pandas as pd
 
 
 def parse_las_bytes(data: bytes) -> dict[str, Any]:
@@ -140,3 +145,309 @@ def parse_omf_bytes(data: bytes) -> dict[str, Any]:
         "lineSets": lines,
         "volumes": volumes,
     }
+
+
+COLUMN_ALIASES = {
+    "x": ["x", "easting", "east", "xc", "xcentre", "xmorig"],
+    "y": ["y", "northing", "north", "yc", "ycentre", "ymorig"],
+    "z": ["z", "elevation", "elev", "rl", "zc", "zcentre", "zmorig"],
+    "dx": ["dx", "xinc", "sizex"],
+    "dy": ["dy", "yinc", "sizey"],
+    "dz": ["dz", "zinc", "sizez"],
+    "cu": ["cu", "copper"],
+    "au": ["au", "gold"],
+    "fe": ["fe", "iron"],
+    "hole_id": ["hole_id", "hole", "holeid", "bhid", "dhid"],
+    "from": ["from", "depth_from", "from_m"],
+    "to": ["to", "depth_to", "to_m"],
+    "depth": ["depth", "at"],
+    "lithology": ["lithology", "lith", "rock"],
+    "density": ["density", "sg"],
+}
+
+
+def _norm(name: str) -> str:
+    return "".join(ch for ch in name.lower() if ch.isalnum() or ch == "_")
+
+
+def detect_mapping(headers: list[str], override: dict[str, str] | None = None) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    normalized = {_norm(h): h for h in headers}
+    for field, aliases in COLUMN_ALIASES.items():
+        if override and field in override:
+            mapping[field] = override[field]
+            continue
+        for alias in aliases:
+            if _norm(alias) in normalized:
+                mapping[field] = normalized[_norm(alias)]
+                break
+    return mapping
+
+
+def _bbox_from_xyz(frame: pd.DataFrame) -> dict[str, float] | None:
+    if frame.empty or not {"x", "y", "z"}.issubset(frame.columns):
+        return None
+    return {
+        "min_x": float(frame["x"].min()),
+        "max_x": float(frame["x"].max()),
+        "min_y": float(frame["y"].min()),
+        "max_y": float(frame["y"].max()),
+        "min_z": float(frame["z"].min()),
+        "max_z": float(frame["z"].max()),
+    }
+
+
+def _csv_report(text: str, mapping_override: dict[str, str] | None = None) -> dict[str, Any]:
+    warnings: list[dict] = []
+    errors: list[dict] = []
+    reader = csv.DictReader(io.StringIO(text))
+    headers = reader.fieldnames or []
+    mapping = detect_mapping(list(headers), mapping_override)
+    rows = []
+    for i, row in enumerate(reader, start=2):
+        parsed = dict(row)
+        bad = False
+        for axis in ("x", "y", "z"):
+            col = mapping.get(axis)
+            if not col:
+                continue
+            try:
+                parsed[axis] = float(str(row.get(col, "")).replace(",", "."))
+            except ValueError:
+                errors.append({"row": i, "message": f"Invalid {axis}"})
+                bad = True
+        if not bad:
+            rows.append(parsed)
+        elif len(errors) > 50:
+            break
+    frame = pd.DataFrame(rows)
+    kind = "unknown"
+    if "hole_id" in mapping and "from" in mapping:
+        kind = "assays"
+    elif "hole_id" in mapping and "x" in mapping:
+        kind = "collars"
+    elif "dx" in mapping or "cu" in mapping:
+        kind = "blocks"
+    elif "x" in mapping:
+        kind = "points"
+    if kind == "unknown":
+        errors.append({"row": 1, "message": "Could not detect coordinate or hole columns"})
+    return {
+        "format": "csv",
+        "kind": kind,
+        "rowCount": len(rows),
+        "vertexCount": len(rows),
+        "bbox": _bbox_from_xyz(frame) if not frame.empty and "x" in frame.columns else None,
+        "crs": 32648,
+        "mapping": mapping,
+        "warnings": warnings,
+        "errors": errors,
+        "ok": not errors,
+        "frame": frame,
+    }
+
+
+def _surpac_str_report(text: str) -> dict[str, Any]:
+    strings = 0
+    points = 0
+    xs, ys, zs = [], [], []
+    errors = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        parts = [p.strip() for p in line.replace(",", " ").split() if p.strip()]
+        nums = []
+        for part in parts:
+            try:
+                nums.append(float(part))
+            except ValueError:
+                continue
+        if len(nums) >= 4 and not (nums[0] == 0 and nums[1] == 0 and nums[2] == 0):
+            points += 1
+            ys.append(nums[1])
+            xs.append(nums[2])
+            zs.append(nums[3])
+        elif len(nums) >= 3 and nums[0] == 0:
+            strings += 1
+        elif line.strip() and i > 1 and not nums:
+            errors.append({"row": i, "message": "Unparsed Surpac record"})
+    bbox = None
+    if xs:
+        bbox = {"min_x": min(xs), "max_x": max(xs), "min_y": min(ys), "max_y": max(ys), "min_z": min(zs), "max_z": max(zs)}
+    return {
+        "format": "str",
+        "kind": "strings",
+        "rowCount": points,
+        "vertexCount": points,
+        "stringCount": strings,
+        "bbox": bbox,
+        "crs": 32648,
+        "mapping": {"northing": "y", "easting": "x", "elevation": "z"},
+        "warnings": [],
+        "errors": errors[:20],
+        "ok": points > 0,
+    }
+
+
+def _surpac_dtm_report(text: str) -> dict[str, Any]:
+    report = _surpac_str_report(text)
+    report["format"] = "dtm"
+    report["kind"] = "surface"
+    return report
+
+
+def _geojson_report(text: str) -> dict[str, Any]:
+    data = json.loads(text)
+    features = data.get("features") or []
+    xs, ys = [], []
+    for feature in features:
+        geom = feature.get("geometry") or {}
+        coords = geom.get("coordinates")
+        def walk(node):
+            if isinstance(node, (list, tuple)) and node and isinstance(node[0], (int, float)):
+                xs.append(float(node[0]))
+                ys.append(float(node[1]))
+            elif isinstance(node, (list, tuple)):
+                for child in node:
+                    walk(child)
+        walk(coords)
+    bbox = None
+    if xs:
+        bbox = {"min_x": min(xs), "max_x": max(xs), "min_y": min(ys), "max_y": max(ys), "min_z": 0, "max_z": 0}
+    crs = 4326
+    if isinstance(data.get("crs"), dict):
+        name = str(data["crs"].get("properties", {}).get("name", ""))
+        if "32648" in name:
+            crs = 32648
+    return {
+        "format": "geojson",
+        "kind": "gis",
+        "rowCount": len(features),
+        "vertexCount": len(xs),
+        "bbox": bbox,
+        "crs": crs,
+        "mapping": {"lon": "x", "lat": "y"},
+        "warnings": [],
+        "errors": [] if features else [{"row": 0, "message": "No features"}],
+        "ok": bool(features),
+        "geojson": data,
+    }
+
+
+def _mesh_report(fmt: str, vertex_count: int, bbox: dict | None, warnings: list | None = None) -> dict[str, Any]:
+    return {
+        "format": fmt,
+        "kind": "mesh",
+        "rowCount": vertex_count,
+        "vertexCount": vertex_count,
+        "bbox": bbox,
+        "crs": None,
+        "mapping": {},
+        "warnings": warnings or [],
+        "errors": [] if vertex_count else [{"row": 0, "message": "No vertices"}],
+        "ok": vertex_count > 0,
+    }
+
+
+def validate_bytes(filename: str, data: bytes, mapping: dict[str, str] | None = None) -> dict[str, Any]:
+    ext = Path(filename).suffix.lower().lstrip(".")
+    if not data:
+        return {"format": ext, "ok": False, "errors": [{"row": 0, "message": "Empty file"}], "warnings": [], "rowCount": 0}
+    try:
+        if ext in {"csv", "dat"}:
+            return _csv_report(data.decode("utf-8", errors="replace"), mapping)
+        if ext == "str":
+            return _surpac_str_report(data.decode("utf-8", errors="replace"))
+        if ext == "dtm":
+            return _surpac_dtm_report(data.decode("utf-8", errors="replace"))
+        if ext == "dxf":
+            parsed = parse_dxf_bytes(data)
+            verts = sum(len(layer.get("points") or []) + 2 * len(layer.get("lines") or []) for layer in parsed["layers"])
+            return {
+                "format": "dxf",
+                "kind": "cad",
+                "rowCount": parsed["layerCount"],
+                "vertexCount": verts,
+                "bbox": None,
+                "crs": None,
+                "mapping": {},
+                "warnings": [],
+                "errors": [],
+                "ok": parsed["layerCount"] > 0,
+                "layers": parsed["layers"],
+            }
+        if ext == "omf":
+            parsed = parse_omf_bytes(data)
+            verts = sum(len(s.get("vertices") or []) for s in parsed.get("surfaces") or [])
+            return {
+                "format": "omf",
+                "kind": "omf",
+                "rowCount": len(parsed.get("surfaces") or []) + len(parsed.get("pointSets") or []),
+                "vertexCount": verts,
+                "bbox": None,
+                "crs": None,
+                "mapping": {},
+                "warnings": [],
+                "errors": [],
+                "ok": True,
+                "project": parsed,
+            }
+        if ext in {"las", "laz"}:
+            parsed = parse_las_bytes(data)
+            b = parsed["bounds"]
+            bbox = {"min_x": b["min"][0], "min_y": b["min"][1], "min_z": b["min"][2], "max_x": b["max"][0], "max_y": b["max"][1], "max_z": b["max"][2]}
+            return {
+                "format": ext,
+                "kind": "points",
+                "rowCount": parsed["pointCount"],
+                "vertexCount": parsed["pointCount"],
+                "bbox": bbox,
+                "crs": None,
+                "mapping": {"x": "x", "y": "y", "z": "z"},
+                "warnings": [],
+                "errors": [],
+                "ok": parsed["pointCount"] > 0,
+                "points": parsed["points"],
+            }
+        if ext in {"geojson", "json"}:
+            text = data.decode("utf-8", errors="replace")
+            parsed = json.loads(text)
+            if parsed.get("type") == "FeatureCollection" or parsed.get("features"):
+                return _geojson_report(text)
+            return _mesh_report("json", len(parsed.get("vertices") or parsed.get("positions") or []), None)
+        if ext in {"parquet", "geoparquet"}:
+            frame = pd.read_parquet(io.BytesIO(data))
+            mapping_found = detect_mapping(list(frame.columns), mapping)
+            return {
+                "format": "geoparquet" if ext == "geoparquet" else "parquet",
+                "kind": "table",
+                "rowCount": int(len(frame)),
+                "vertexCount": int(len(frame)),
+                "bbox": _bbox_from_xyz(frame.rename(columns={v: k for k, v in mapping_found.items() if v in frame.columns})) if mapping_found else None,
+                "crs": 32648,
+                "mapping": mapping_found,
+                "warnings": [],
+                "errors": [],
+                "ok": len(frame) > 0,
+                "frame": frame,
+            }
+        if ext == "obj":
+            verts = sum(1 for line in data.decode("utf-8", errors="ignore").splitlines() if line.startswith("v "))
+            return _mesh_report("obj", verts, None)
+        if ext == "stl":
+            text = data[:5].decode("ascii", errors="ignore")
+            if text.lower().startswith("solid"):
+                verts = data.decode("utf-8", errors="ignore").lower().count("vertex")
+            else:
+                verts = int.from_bytes(data[80:84], "little") * 3 if len(data) >= 84 else 0
+            return _mesh_report("stl", verts, None)
+        if ext in {"glb", "gltf"}:
+            if ext == "glb" and data[:4] != b"glTF":
+                return {"format": "glb", "ok": False, "errors": [{"row": 0, "message": "Invalid GLB header"}], "warnings": [], "rowCount": 0}
+            return _mesh_report(ext, 1, None, warnings=["Mesh vertex count is resolved by the viewer"])
+        return {"format": ext or "unknown", "ok": False, "errors": [{"row": 0, "message": f"Unsupported format {ext}"}], "warnings": [], "rowCount": 0}
+    except Exception as exc:
+        return {"format": ext, "ok": False, "errors": [{"row": 0, "message": str(exc)}], "warnings": [], "rowCount": 0}
+
+
+def public_report(report: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in report.items() if k not in {"frame", "geojson", "layers", "project", "points"}}
+

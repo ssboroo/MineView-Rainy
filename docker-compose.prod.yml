@@ -3,29 +3,34 @@ services:
     image: postgis/postgis:16-3.4
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mineview}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mineview}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-mineview}
     volumes:
       - postgis_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mineview"]
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 10s
       timeout: 5s
       retries: 5
 
   app:
+    restart: unless-stopped
     build: .
     environment:
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://mineview:mineview@postgis:5432/mineview}
-      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      MINEVIEW_PRODUCTION: "true"
+      MINEVIEW_REQUIRE_AUTH: "true"
+      MINEVIEW_JWT_SECRET: ${MINEVIEW_JWT_SECRET:?Set JWT secret}
+      LOCAL_SIGNING_SECRET: ${LOCAL_SIGNING_SECRET:?Set storage signing secret}
+      DATABASE_URL: ${DATABASE_URL:?Set PostGIS URL}
+      CORS_ORIGINS: ${PUBLIC_BASE_URL:?Set HTTPS origin}
       MINEVIEW_LICENSE_KEY: ${MINEVIEW_LICENSE_KEY:-}
-      MINEVIEW_LICENSE_SECRET: ${MINEVIEW_LICENSE_SECRET:-mineview-license-dev}
+      MINEVIEW_LICENSE_SECRET: ${MINEVIEW_LICENSE_SECRET:?Set license secret}
       AWS_REGION: ${AWS_REGION:-ap-southeast-1}
       AWS_S3_BUCKET: ${AWS_S3_BUCKET:-}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set HTTPS origin}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgis:
         condition: service_healthy

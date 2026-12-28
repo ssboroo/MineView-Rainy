@@ -10,6 +10,10 @@ class ApiKeyRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
+    stage: Literal["2024 Q1","2024 Q3","2025 Q1","2025 Q4","2026 Q2"] | None = None
+    bbox: list[float] | None = Field(default=None, min_length=6, max_length=6)
+    zMin: float | None = None
+    zMax: float | None = None
     cutoff: float | None = None
     gradeField: str | None = None
     cuMin: float | None = None
@@ -22,16 +26,20 @@ class QueryRequest(BaseModel):
 class ShareRequest(BaseModel):
     expires: str | None = "7d"
     expiresAt: str | None = None
-    role: Literal["viewer", "commenter", "editor"] = "viewer"
+    role: str = "viewer"
     passcode: str | None = None
     lang: str = "mn"
     viewOnly: bool = True
     payload: dict[str, Any] = Field(default_factory=dict)
+    maxViews: int | None = None
+    watermark: str | None = None
 
 
 class AiQueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     lang: str = "mn"
+    sessionId: str | None = None
+    datasetId: str | None = None
 
 
 class LicenseActivateRequest(BaseModel):

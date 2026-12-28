@@ -17,19 +17,33 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .analytics import get_analytics
-from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes
+from .ai_assistant import ask as ai_ask, session_history, validate_sql
+from .geology import classify_resources, composite_drillholes, idw_estimate, nsr_cutoff, ordinary_kriging, swath_plots
+from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes, public_report, validate_bytes
+from .ingest import create_job, get_job, run_ingest
 from .licensing import activate_license, current_license
+from .migrations import run_migrations
+from .observability import METRICS, RequestContextMiddleware, deep_ready
+from .projects import create_project as create_project_record
+from .projects import delete_dataset, delete_project, get_project, list_datasets, list_projects, patch_project
 from .schemas import AiQueryRequest, ApiKeyRequest, LicenseActivateRequest, LicenseResponse, QueryRequest, ShareRequest
+from .sharing import assert_share_access as share_assert
+from .sharing import create_share as persist_share_record
+from .sharing import public_share, revoke_share, rotate_share, share_analytics
 from .arrow_io import compressed_arrow_response
 from .audit import ROLES, list_audit, record_audit
-from .auth import create_api_key, hash_secret, require_api_key
+from .auth import create_api_key, hash_secret, login_user, optional_principal, register_user, require_api_key, require_role
 from .config import get_settings
 from .crs import CRS_CATALOG, get_crs
 from .db import get_store
 from .storage import LocalStorageAdapter, get_storage
+from fastapi import BackgroundTasks
+
+from .production import COOKIE, authorize, validate_production
 
 settings = get_settings()
-app = FastAPI(title="MineView Cloud API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
+validate_production(settings)
+app = FastAPI(title="MineView Rainy API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
 _cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
@@ -37,8 +51,9 @@ app.add_middleware(
     allow_credentials=_cors_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Raw-Bytes", "X-Compressed-Bytes", "X-Row-Count", "Content-Encoding"],
+    expose_headers=["X-Raw-Bytes", "X-Compressed-Bytes", "X-Row-Count", "Content-Encoding", "X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 logger = logging.getLogger("mineview")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -50,22 +65,33 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 async def production_middleware(request: Request, call_next):
     started = time.perf_counter()
     path = request.url.path
+    if settings.mineview_production:
+        try:
+            authorize(request, settings)
+        except HTTPException as error:
+            return JSONResponse({"detail": error.detail}, status_code=error.status_code)
     if path.startswith("/api/") and path not in {"/api/v1/health", "/api/health", "/api/v1/ready"}:
         now = time.time()
         bucket = _rate_hits[request.client.host if request.client else "unknown"]
         while bucket and now - bucket[0] > 60:
             bucket.popleft()
+        remaining = max(0, settings.rate_limit_per_minute - len(bucket))
         if len(bucket) >= settings.rate_limit_per_minute:
             response = JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
+            response.headers["Retry-After"] = "60"
+            remaining = 0
         else:
             bucket.append(now)
+            remaining = max(0, settings.rate_limit_per_minute - len(bucket))
             response = await call_next(request)
     else:
+        remaining = settings.rate_limit_per_minute
         response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["X-RateLimit-Limit"] = str(settings.rate_limit_per_minute)
+    response.headers["X-RateLimit-Remaining"] = str(remaining)
     logger.info(json.dumps({
         "method": request.method,
         "path": path,
@@ -113,30 +139,19 @@ def parse_expiry(value: str | None) -> str | None:
 
 
 def share_public(record: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": record["id"],
-        "createdAt": record.get("createdAt"),
-        "expiresAt": record.get("expiresAt"),
-        "viewOnly": record.get("viewOnly", True),
-        "role": record.get("role", "viewer"),
-        "hasPasscode": bool(record.get("passcodeHash")),
-        "lang": record.get("lang", "mn"),
-        "payload": record.get("payload"),
-    }
+    return public_share(record)
 
 
 def assert_share_access(record: dict[str, Any], passcode: str | None) -> None:
-    expires = record.get("expiresAt")
-    if expires and datetime.fromisoformat(expires) < utcnow():
-        raise HTTPException(status_code=410, detail="Share link expired")
-    expected = record.get("passcodeHash")
-    if expected and hash_secret(passcode or "") != expected:
-        raise HTTPException(status_code=401, detail="Passcode required")
+    share_assert(record, passcode)
 
 
 @app.on_event("startup")
 def startup() -> None:
-    get_store()
+    store = get_store()
+    if settings.mineview_production and store.backend != "postgis":
+        raise RuntimeError("Production requires PostGIS")
+    run_migrations()
     get_analytics()
     get_storage()
     if not get_store().list("api_key"):
@@ -154,7 +169,8 @@ def health() -> dict:
     storage = get_storage()
     return {
         "ok": True,
-        "name": "MineView Cloud",
+        "name": "MineView Rainy",
+        "privateStudio": settings.mineview_production,
         "storageProvider": storage.provider,
         "database": store.backend,
         "analytics": "duckdb",
@@ -164,19 +180,59 @@ def health() -> dict:
 
 @app.get("/api/v1/ready")
 def ready() -> dict:
-    checks = {"duckdb": False, "storage": False}
-    try:
-        analytics = get_analytics()
-        analytics.con.execute("SELECT 1").fetchone()
-        checks["duckdb"] = True
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"DuckDB unavailable: {exc}") from exc
-    try:
-        storage = get_storage()
-        checks["storage"] = bool(storage.provider)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Storage unavailable: {exc}") from exc
-    return {"ok": all(checks.values()), "checks": checks}
+    result = deep_ready(get_store(), get_analytics(), get_storage())
+    if not result["ok"]:
+        raise HTTPException(status_code=503, detail=result)
+    return result
+
+
+@app.get("/metrics")
+def metrics() -> Response:
+    METRICS.active_datasets = 3 + len(get_store().list("dataset"))
+    return Response(content=METRICS.render(), media_type="text/plain; version=0.0.4")
+
+
+@app.post("/api/v1/auth/register")
+def auth_register(body: dict) -> dict:
+    role = body.get("role") or "engineer"
+    return register_user(str(body.get("email") or ""), str(body.get("password") or ""), role)
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(body: dict, response: Response) -> dict:
+    user = login_user(str(body.get("email") or ""), str(body.get("password") or ""))
+    if settings.mineview_production:
+        response.set_cookie(COOKIE, user["token"], secure=True, httponly=True, samesite="strict", max_age=43200)
+        response.headers["Cache-Control"] = "no-store"
+    return user
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(response: Response) -> dict:
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+    return {"ok": True}
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(principal: dict = Depends(optional_principal)) -> dict:
+    return principal
+
+
+@app.post("/api/v1/leads")
+def create_lead(body: dict) -> dict:
+    lead = {
+        "id": new_id(),
+        "name": body.get("name") or "",
+        "email": body.get("email") or "",
+        "company": body.get("company") or "",
+        "message": body.get("message") or "",
+        "createdAt": utcnow().isoformat(),
+    }
+    if not lead["email"]:
+        raise HTTPException(status_code=400, detail="email is required")
+    get_store().put("lead", lead["id"], lead)
+    record_audit("lead.create", lead["email"], {"id": lead["id"]})
+    return lead
 
 
 @app.get("/api/v1/license", response_model=LicenseResponse)
@@ -218,39 +274,39 @@ def audit_log(limit: int = 100, _: dict = Depends(require_api_key)) -> dict:
 
 
 @app.get("/api/v1/projects")
-def list_projects(_: dict = Depends(require_api_key)) -> dict:
-    items = get_store().list("project")
-    if not items:
-        demo = {
-            "id": "oyu-tolgoi-demo",
-            "name": "Oyu Tolgoi Demo",
-            "description": "South Gobi copper-gold sample project",
-            "createdAt": utcnow().isoformat(),
-            "epsg": 32648,
-            "lon": 106.8522,
-            "lat": 43.0078,
-            "elev": 1200,
-        }
-        get_store().put("project", demo["id"], demo)
-        items = [demo]
-    return {"items": items}
+def list_projects_endpoint(_: dict = Depends(require_api_key)) -> dict:
+    return {"items": list_projects()}
 
 
 @app.post("/api/v1/projects")
 def create_project(body: dict, key: dict = Depends(require_api_key)) -> dict:
-    project = {
-        "id": new_id(),
-        "name": body.get("name") or "Untitled project",
-        "description": body.get("description") or "",
-        "createdAt": utcnow().isoformat(),
-        "epsg": int(body.get("epsg") or 32648),
-        "lon": float(body.get("lon") or get_crs(int(body.get("epsg") or 32648))["lon"]),
-        "lat": float(body.get("lat") or get_crs(int(body.get("epsg") or 32648))["lat"]),
-        "elev": float(body.get("elev") or 1200),
-    }
-    get_store().put("project", project["id"], project)
-    record_audit("project.create", key.get("prefix", "api"), {"id": project["id"]})
-    return project
+    return create_project_record(body, actor=key.get("prefix") or key.get("email") or "api")
+
+
+@app.get("/api/v1/projects/{project_id}")
+def get_project_endpoint(project_id: str, _: dict = Depends(require_api_key)) -> dict:
+    return get_project(project_id)
+
+
+@app.patch("/api/v1/projects/{project_id}")
+def patch_project_endpoint(project_id: str, body: dict, key: dict = Depends(require_api_key)) -> dict:
+    return patch_project(project_id, body, actor=key.get("prefix") or "api")
+
+
+@app.delete("/api/v1/projects/{project_id}")
+def delete_project_endpoint(project_id: str, key: dict = Depends(require_role("admin"))) -> dict:
+    return delete_project(project_id, actor=key.get("email") or key.get("prefix") or "api")
+
+
+@app.get("/api/v1/projects/{project_id}/datasets")
+def list_project_datasets(project_id: str, _: dict = Depends(require_api_key)) -> dict:
+    get_project(project_id)
+    return {"items": list_datasets(project_id)}
+
+
+@app.delete("/api/v1/projects/{project_id}/datasets/{dataset_id}")
+def delete_project_dataset(project_id: str, dataset_id: str, key: dict = Depends(require_role("engineer"))) -> dict:
+    return delete_dataset(project_id, dataset_id, actor=key.get("email") or "api")
 
 
 @app.post("/api/v1/projects/{project_id}/datasets")
@@ -303,6 +359,52 @@ def query_dataset(dataset_id: str, body: QueryRequest) -> dict:
 def octree_index(dataset_id: str) -> dict:
     try:
         return get_analytics().octree_index(dataset_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown dataset")
+
+
+@app.get("/api/v1/datasets/{dataset_id}/octree/manifest")
+def octree_manifest(dataset_id: str) -> dict:
+    try:
+        return get_analytics().octree_manifest(dataset_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown dataset")
+
+
+@app.get("/api/v1/datasets/{dataset_id}/octree/tile/{node_id:path}")
+def octree_tile(
+    dataset_id: str,
+    node_id: str,
+    request: Request,
+    format: str = "arrow",
+    max_points: int | None = None,
+    lod: str | None = None,
+    cutoff: float | None = None,
+) -> Response:
+    try:
+        table = get_analytics().octree_tile(dataset_id, node_id, lod=lod, max_points=max_points, cutoff=cutoff)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown octree node")
+    if format == "json":
+        return JSONResponse({"nodeId": node_id, "rowCount": table.num_rows, "rows": table.to_pylist()})
+    return compressed_arrow_response(table, request)
+
+
+@app.get("/api/v1/datasets/{dataset_id}/blocks")
+def dataset_blocks(
+    dataset_id: str,
+    min_x: float | None = None,
+    max_x: float | None = None,
+    min_y: float | None = None,
+    max_y: float | None = None,
+    min_z: float | None = None,
+    max_z: float | None = None,
+    limit: int = 500,
+    offset: int = 0,
+    cursor: int | None = None,
+) -> dict:
+    try:
+        return get_analytics().list_blocks(dataset_id, min_x, max_x, min_y, max_y, min_z, max_z, limit, offset, cursor)
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown dataset")
 
@@ -413,26 +515,34 @@ def ai_query(body: AiQueryRequest) -> dict:
     lang = body.lang
     if not question.strip():
         raise HTTPException(status_code=400, detail="question is required")
-    result = get_analytics().ai_query(question, lang if lang == "mn" else "en")
+    try:
+        result = ai_ask(question, lang, session_id=body.sessionId, dataset_id=body.datasetId or "openpit-blocks")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_audit("ai.query", "ui", {"question": question[:180]})
     return result
 
 
+@app.get("/api/v1/ai/sessions/{session_id}")
+def ai_session(session_id: str) -> dict:
+    return {"sessionId": session_id, "history": session_history(session_id)}
+
+
+@app.post("/api/v1/ai/sql")
+def ai_sql(body: dict) -> dict:
+    try:
+        sql = validate_sql(str(body.get("sql") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from .ai_assistant import execute_sql
+
+    return execute_sql(sql)
+
+
 def persist_share(body: ShareRequest | dict) -> dict:
     data = body.model_dump() if isinstance(body, ShareRequest) else body
-    share_id = new_id()
-    record = {
-        "id": share_id,
-        "createdAt": utcnow().isoformat(),
-        "expiresAt": parse_expiry(data.get("expires") or data.get("expiresAt")),
-        "viewOnly": bool(data.get("viewOnly", True)),
-        "role": data.get("role") or "viewer",
-        "passcodeHash": hash_secret(data["passcode"]) if data.get("passcode") else None,
-        "lang": data.get("lang") or "mn",
-        "payload": data.get("payload") or data,
-    }
-    get_store().put("share", share_id, record)
-    record_audit("share.create", "ui", {"id": share_id, "role": record["role"]})
+    record = persist_share_record(data)
+    record_audit("share.create", "ui", {"id": record["id"], "role": record["role"]})
     return record
 
 
@@ -466,12 +576,153 @@ def get_share(share_id: str, passcode: str | None = None, x_share_passcode: str 
     return share_public(record)
 
 
+@app.post("/api/v1/shares/{share_id}/revoke")
+def revoke_share_endpoint(share_id: str) -> dict:
+    return revoke_share(share_id)
+
+
+@app.post("/api/v1/shares/{share_id}/rotate")
+def rotate_share_endpoint(share_id: str) -> dict:
+    return rotate_share(share_id)
+
+
+@app.get("/api/v1/shares/{share_id}/analytics")
+def share_analytics_endpoint(share_id: str) -> dict:
+    return share_analytics(share_id)
+
+
 @app.post("/api/v1/storage/presign")
 def presign(body: dict, _: dict = Depends(require_api_key)) -> dict:
     key = body.get("key") or f"uploads/{new_id()}"
     content_type = body.get("contentType") or "application/octet-stream"
     storage = get_storage()
     return {"upload": storage.presign_put(key, content_type), "download": storage.presign_get(key), "publicUrl": storage.public_url(key)}
+
+
+@app.post("/api/v1/storage/presign-upload")
+def presign_upload(body: dict) -> dict:
+    key = body.get("key") or f"uploads/{new_id()}"
+    content_type = body.get("contentType") or "application/octet-stream"
+    storage = get_storage()
+    return {"key": key, **storage.presign_put(key, content_type), "provider": storage.provider}
+
+
+@app.get("/api/v1/storage/presign-download")
+def presign_download(key: str) -> dict:
+    storage = get_storage()
+    return {"key": key, **storage.presign_get(key), "provider": storage.provider}
+
+
+@app.post("/api/v1/import/validate")
+async def import_validate(file: UploadFile = File(...), mapping: str | None = Form(default=None)) -> dict:
+    filename, data = await read_upload(file)
+    parsed_mapping = json.loads(mapping) if mapping else None
+    report = validate_bytes(filename, data, parsed_mapping)
+    return public_report(report)
+
+
+@app.post("/api/v1/datasets/ingest")
+async def ingest_dataset(
+    background: BackgroundTasks,
+    projectId: str = Form(...),
+    file: UploadFile = File(...),
+    sourceSoftware: str = Form("generic"),
+) -> dict:
+    filename, data = await read_upload(file)
+    get_project(projectId)
+    object_key = f"datasets/{projectId}/{new_id()}-{filename}"
+    get_storage().put_bytes(object_key, data, file.content_type or "application/octet-stream")
+    job = create_job("ingest", {"projectId": projectId, "filename": filename, "objectKey": object_key, "sourceSoftware": sourceSoftware})
+    background.add_task(run_ingest, job["id"])
+    return job
+
+
+@app.get("/api/v1/jobs/{job_id}")
+def job_status(job_id: str) -> dict:
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.post("/api/v1/geology/composite")
+def geology_composite(body: dict) -> dict:
+    analytics = get_analytics()
+    assays = body.get("assays") or analytics.assays_frame().to_dict(orient="records")
+    collars = body.get("collars") or analytics.collars_frame().to_dict(orient="records")
+    return composite_drillholes(
+        assays,
+        bench_length=float(body.get("benchLength") or body.get("bench_length") or 5),
+        cutoff=float(body.get("cutoff") or 0.3),
+        grade_field=str(body.get("gradeField") or "cu"),
+        min_width=float(body.get("minWidth") or 2),
+        collars=collars,
+    )
+
+
+@app.post("/api/v1/geology/estimate")
+def geology_estimate(body: dict) -> dict:
+    analytics = get_analytics()
+    method = str(body.get("method") or "idw")
+    samples_frame = analytics.assays_frame()
+    if body.get("samples"):
+        import pandas as pd
+
+        samples_frame = pd.DataFrame(body["samples"])
+    samples = samples_frame[["x", "y", "z"]].to_numpy()
+    field = str(body.get("gradeField") or "cu")
+    values = samples_frame[field].to_numpy()
+    if body.get("targets"):
+        import numpy as np
+
+        targets = np.asarray(body["targets"], dtype=float)
+    else:
+        blocks = analytics.blocks_frame().head(int(body.get("limit") or 40))
+        targets = blocks[["x", "y", "z"]].to_numpy()
+    if method in {"kriging", "ordinary_kriging", "ok"}:
+        return ordinary_kriging(samples, values, targets)
+    return idw_estimate(samples, values, targets, power=float(body.get("power") or 2), radius=float(body.get("radius") or 80))
+
+
+@app.post("/api/v1/geology/classify")
+def geology_classify(body: dict | None = None) -> dict:
+    body = body or {}
+    analytics = get_analytics()
+    return classify_resources(
+        analytics.blocks_frame(),
+        analytics.collars_frame(),
+        measured_dist=float(body.get("measuredDist") or 25),
+        indicated_dist=float(body.get("indicatedDist") or 50),
+        inferred_dist=float(body.get("inferredDist") or 90),
+        grade_field=str(body.get("gradeField") or "cu"),
+    )
+
+
+@app.post("/api/v1/geology/nsr")
+def geology_nsr(body: dict | None = None) -> dict:
+    body = body or {}
+    return nsr_cutoff(
+        get_analytics().blocks_frame(),
+        cu_price=float(body.get("cuPrice") or 8500),
+        au_price=float(body.get("auPrice") or 2300),
+        fe_price=float(body.get("fePrice") or 110),
+        cu_rec=float(body.get("cuRecovery") or 0.88),
+        au_rec=float(body.get("auRecovery") or 0.72),
+        fe_rec=float(body.get("feRecovery") or 0),
+        mining_cost=float(body.get("miningCost") or 2.4),
+        processing_cost=float(body.get("processingCost") or 12.5),
+        dilution=float(body.get("dilution") or 0.05),
+        cutoff_nsr=body.get("cutoffNsr"),
+    )
+
+
+@app.get("/api/v1/geology/swath")
+def geology_swath(gradeField: str = "cu", bins: int = 12) -> dict:
+    analytics = get_analytics()
+    composite = composite_drillholes(analytics.assays_frame(), collars=analytics.collars_frame(), grade_field=gradeField)
+    import pandas as pd
+
+    return swath_plots(analytics.blocks_frame(), pd.DataFrame(composite["composites"]), grade_field=gradeField, bins=bins)
 
 
 @app.put("/api/v1/storage/upload")
