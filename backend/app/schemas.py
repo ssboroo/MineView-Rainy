@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ApiKeyRequest(BaseModel):
@@ -36,6 +36,29 @@ class AiQueryRequest(BaseModel):
 
 class LicenseActivateRequest(BaseModel):
     key: str = Field(min_length=8, max_length=4000)
+
+
+class LeadRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    company: str = Field(min_length=2, max_length=160)
+    email: str = Field(min_length=5, max_length=200)
+    software: Literal["Leapfrog", "Micromine", "Deswik", "Maptek Vulcan", "Datamine", "GEOVIA", "Other"]
+    plan: Literal["trial", "pro", "enterprise"]
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        email = value.strip().lower()
+        if "@" not in email or "." not in email.split("@")[-1]:
+            raise ValueError("email is invalid")
+        return email
+
+
+class LeadResponse(BaseModel):
+    id: str
+    ok: bool = True
+    created_at: str
 
 
 class LicenseResponse(BaseModel):

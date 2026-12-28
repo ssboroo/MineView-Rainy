@@ -180,6 +180,7 @@ const dict = {
   licenseKey: { mn: "Лицензийн түлхүүр", en: "License key", ru: "Ключ лицензии", zh: "许可证密钥", es: "Clave de licencia", fr: "Clé de licence" },
   licenseInvalid: { mn: "Лицензийн түлхүүр буруу эсвэл хугацаа дууссан", en: "License key is invalid or expired", ru: "Ключ недействителен или истёк", zh: "许可证无效或已过期", es: "La licencia no es válida o caducó", fr: "Licence invalide ou expirée" },
   licenseActive: { mn: "Лиценз идэвхжлээ", en: "License activated", ru: "Лицензия активирована", zh: "许可证已激活", es: "Licencia activada", fr: "Licence activée" },
+  salesLeads: { mn: "Борлуулалтын хүсэлт", en: "Sales leads", ru: "Заявки", zh: "销售线索", es: "Solicitudes", fr: "Demandes commerciales" },
 } as const;
 
 export type I18nKey = keyof typeof dict;

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from .analytics import get_analytics
 from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes
 from .licensing import activate_license, current_license
-from .schemas import AiQueryRequest, ApiKeyRequest, LicenseActivateRequest, LicenseResponse, QueryRequest, ShareRequest
+from .schemas import AiQueryRequest, ApiKeyRequest, LeadRequest, LeadResponse, LicenseActivateRequest, LicenseResponse, QueryRequest, ShareRequest
 from .arrow_io import compressed_arrow_response
 from .audit import ROLES, list_audit, record_audit
 from .auth import create_api_key, hash_secret, require_api_key
@@ -177,6 +177,31 @@ def ready() -> dict:
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Storage unavailable: {exc}") from exc
     return {"ok": all(checks.values()), "checks": checks}
+
+
+@app.post("/api/v1/leads", response_model=LeadResponse)
+def create_lead(body: LeadRequest) -> dict:
+    lead_id = new_id()
+    created = utcnow().isoformat()
+    record = {
+        "id": lead_id,
+        "name": body.name.strip(),
+        "company": body.company.strip(),
+        "email": body.email,
+        "software": body.software,
+        "plan": body.plan,
+        "notes": body.notes.strip(),
+        "created_at": created,
+    }
+    get_store().put("lead", lead_id, record)
+    record_audit("lead.create", body.email, {"id": lead_id, "plan": body.plan, "company": body.company})
+    return {"id": lead_id, "ok": True, "created_at": created}
+
+
+@app.get("/api/v1/leads")
+def list_leads(_: dict = Depends(require_api_key)) -> dict:
+    items = sorted(get_store().list("lead"), key=lambda item: item.get("created_at", ""), reverse=True)
+    return {"items": items}
 
 
 @app.get("/api/v1/license", response_model=LicenseResponse)

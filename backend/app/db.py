@@ -85,6 +85,12 @@ class SpatialStore:
                           hash TEXT NOT NULL,
                           created_at TEXT NOT NULL
                         );
+                        CREATE TABLE IF NOT EXISTS kv (
+                          kind TEXT NOT NULL,
+                          id TEXT NOT NULL,
+                          json TEXT NOT NULL,
+                          PRIMARY KEY (kind, id)
+                        );
                         """
                     )
                 )
@@ -109,7 +115,15 @@ class SpatialStore:
     def put(self, kind: str, id_: str, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload)
         if self.engine is not None and self.backend == "postgis":
-            table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
+            tables = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}
+            if kind not in tables:
+                with self.engine.begin() as conn:
+                    conn.execute(
+                        text("INSERT INTO kv (kind, id, json) VALUES (:kind, :id, :json) ON CONFLICT (kind, id) DO UPDATE SET json = EXCLUDED.json"),
+                        {"kind": kind, "id": id_, "json": raw},
+                    )
+                return
+            table = tables[kind]
             with self.engine.begin() as conn:
                 if kind == "share":
                     conn.execute(
@@ -195,7 +209,12 @@ class SpatialStore:
 
     def get(self, kind: str, id_: str) -> dict[str, Any] | None:
         if self.engine is not None and self.backend == "postgis":
-            table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
+            tables = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}
+            if kind not in tables:
+                with self.engine.connect() as conn:
+                    row = conn.execute(text("SELECT json FROM kv WHERE kind = :kind AND id = :id"), {"kind": kind, "id": id_}).mappings().first()
+                    return json.loads(row["json"]) if row else None
+            table = tables[kind]
             with self.engine.connect() as conn:
                 if kind == "share":
                     row = conn.execute(text("SELECT payload FROM shares WHERE id = :id"), {"id": id_}).mappings().first()
@@ -215,7 +234,12 @@ class SpatialStore:
 
     def list(self, kind: str) -> list[dict[str, Any]]:
         if self.engine is not None and self.backend == "postgis":
-            table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
+            tables = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}
+            if kind not in tables:
+                with self.engine.connect() as conn:
+                    rows = conn.execute(text("SELECT json FROM kv WHERE kind = :kind"), {"kind": kind}).mappings().all()
+                    return [json.loads(r["json"]) for r in rows]
+            table = tables[kind]
             with self.engine.connect() as conn:
                 if kind == "share":
                     rows = conn.execute(text("SELECT payload FROM shares")).mappings().all()

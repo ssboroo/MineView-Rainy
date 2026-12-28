@@ -150,6 +150,30 @@ def test_license_issue_activate_and_reject_tampered_or_expired():
     reset_license_state()
 
 
+def test_leads_create_validate_and_list():
+    bad = client.post("/api/v1/leads", json={"name": "A", "company": "Mine", "email": "not-an-email", "software": "Leapfrog", "plan": "pro"})
+    assert bad.status_code == 422
+    created = client.post(
+        "/api/v1/leads",
+        json={
+            "name": "Bat Erdene",
+            "company": "Erdenet Mining",
+            "email": "bat@erdenet.example",
+            "software": "Leapfrog",
+            "plan": "enterprise",
+            "notes": "Need on-prem demo",
+        },
+    )
+    assert created.status_code == 200
+    lead_id = created.json()["id"]
+    assert created.json()["ok"] is True
+    assert client.get("/api/v1/leads").status_code == 401
+    key = api_key()
+    listed = client.get("/api/v1/leads", headers={"Authorization": f"Bearer {key}"})
+    assert listed.status_code == 200
+    assert any(item["id"] == lead_id and item["company"] == "Erdenet Mining" for item in listed.json()["items"])
+
+
 def test_gis_timeline_compare_audit():
     assert client.get("/api/v1/gis").json()["features"]
     assert len(client.get("/api/v1/timeline").json()["items"]) == 5

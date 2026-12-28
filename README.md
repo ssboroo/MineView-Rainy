@@ -22,7 +22,7 @@ npm run cesium
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`.
+Open `http://127.0.0.1:5173` for the commercial landing page and `http://127.0.0.1:5173/app` for the 3D studio.
 
 If PostGIS is not running, the API automatically falls back to SQLite. DuckDB still powers cutoff queries, grade-tonnage curves, timeline comparison, and the offline AI assistant.
 
@@ -69,6 +69,8 @@ The workspace uses a 48px top bar, collapsible 272px / 304px sidebars, and a bot
 - `POST /api/v1/shares` / `GET /api/v1/shares/:id`
 - `GET /api/v1/openapi.json`
 - `GET /api/v1/audit`
+- `POST /api/v1/leads` / `GET /api/v1/leads`
+- `GET /api/v1/license` / `POST /api/v1/license/activate`
 
 Generate a test key from the Enterprise API modal.
 
