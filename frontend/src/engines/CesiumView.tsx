@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { t } from "../i18n";
+import type { Lang } from "../types";
+import { useEffect, useRef, useState } from "react";
 
 declare global {
   interface Window {
@@ -6,9 +8,21 @@ declare global {
   }
 }
 
-export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: number; epsgLat: number; siteLabel: string }) {
+export default function CesiumView({ epsgLon, epsgLat, siteLabel, lang, openSection }: { lang:Lang; openSection:()=>void; epsgLon: number; epsgLat: number; siteLabel: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
+  const [offline,setOffline] = useState(false);
+  const map = useRef<import("cesium").Viewer | null>(null);
+  const flags = useRef({satellite:true,drilling:true,gis:true});
+  const toggle = (key:keyof typeof flags.current, value:boolean) => {
+    flags.current[key] = value;
+    const v = map.current;
+    if (!v) return;
+    if (key==="satellite") v.imageryLayers.get(1).show=value;
+    else for(const item of v.entities.values) {
+      if (item.id.startsWith(key+"-")) item.show=value;
+    }
+  };
   useEffect(() => {
     let viewer: { destroy: () => void } | null = null;
     let cancelled = false;
@@ -21,6 +35,7 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
       const imagery = await Cesium.TileMapServiceImageryProvider.fromUrl(
         Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII"),
       );
+      if (cancelled || !ref.current) return;
       const satellite = new Cesium.UrlTemplateImageryProvider({
         url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
         maximumLevel: 18,
@@ -39,35 +54,30 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
         terrainProvider: new Cesium.EllipsoidTerrainProvider(),
       });
       viewer = instance;
-      instance.imageryLayers.addImageryProvider(satellite);
-      instance.scene.globe.enableLighting = true;
+      map.current = instance;
+      instance.imageryLayers.addImageryProvider(satellite).show=flags.current.satellite;
+      satellite.errorEvent.addEventListener(()=>{
+        if (!cancelled) setOffline(true);
+      });
+      const terrainUrl = import.meta.env.VITE_TERRAIN_URL;
+      if (terrainUrl) {
+        void Cesium.CesiumTerrainProvider.fromUrl(terrainUrl).then(provider=>{
+          if (!cancelled) instance.terrainProvider = provider;
+        }).catch(console.warn);
+      }
+
       instance.scene.globe.showGroundAtmosphere = true;
       instance.scene.globe.baseColor = Cesium.Color.fromCssColorString("#1d4e89");
       instance.scene.backgroundColor = Cesium.Color.fromCssColorString("#071018");
       if (instance.scene.skyAtmosphere) instance.scene.skyAtmosphere.show = true;
       if (instance.scene.sun) instance.scene.sun.show = true;
-      instance.camera.setView({
-        destination: Cesium.Cartesian3.fromDegrees(epsgLon - 18, epsgLat - 12, 7_500_000),
-        orientation: {
-          heading: 0,
-          pitch: Cesium.Math.toRadians(-78),
-          roll: 0,
-        },
-      });
-      window.setTimeout(() => {
-        if (cancelled) return;
-        instance.camera.flyToBoundingSphere(
-          new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(epsgLon, epsgLat, 0), 1800),
-          {
-            duration: 1.8,
-            offset: new Cesium.HeadingPitchRange(
-              Cesium.Math.toRadians(22),
-              Cesium.Math.toRadians(-38),
-              4200,
-            ),
-          },
-        );
-      }, 700);
+      instance.camera.lookAt(
+        Cesium.Cartesian3.fromDegrees(epsgLon,epsgLat,0),
+        new Cesium.HeadingPitchRange(Cesium.Math.toRadians(22),Cesium.Math.toRadians(-38),4200)
+      );
+      instance.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+      instance.scene.globe.enableLighting = false;
+
       instance.entities.add({
         position: Cesium.Cartesian3.fromDegrees(epsgLon, epsgLat, 1200),
         point: {
@@ -104,6 +114,7 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
         const lon = epsgLon + ((i % 5) - 2) * 0.0011;
         const lat = epsgLat + (Math.floor(i / 5) - 0.5) * 0.0014;
         instance.entities.add({
+          id: "drilling-"+i, show:flags.current.drilling,
           position: Cesium.Cartesian3.fromDegrees(lon, lat, 40),
           point: {
             pixelSize: 10,
@@ -122,10 +133,12 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
         });
       }
       const gis = await fetch("/api/v1/gis").then((r) => r.json());
+      if (cancelled) return;
       for (const feature of gis.features ?? []) {
         if (feature.geometry.type === "LineString") {
           const flat = feature.geometry.coordinates.flatMap((c: number[]) => [c[0], c[1]]);
           instance.entities.add({
+            id:"gis-"+feature.properties.id, show:flags.current.gis,
             polyline: {
               positions: Cesium.Cartesian3.fromDegreesArray(flat),
               width: 3,
@@ -137,11 +150,12 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
         if (feature.geometry.type === "Polygon") {
           const flat = feature.geometry.coordinates[0].flatMap((c: number[]) => [c[0], c[1]]);
           instance.entities.add({
+            id:"gis-"+feature.properties.id, show:flags.current.gis,
             polygon: {
               hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
-              material: Cesium.Color.fromCssColorString("#34d399").withAlpha(0.28),
+              material: Cesium.Color.fromCssColorString("#ff790c").withAlpha(0.07),
               outline: true,
-              outlineColor: Cesium.Color.fromCssColorString("#6ee7b7"),
+              outlineColor: Cesium.Color.fromCssColorString("#ff790c"),
             },
           });
         }
@@ -149,9 +163,22 @@ export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: n
     })();
     return () => {
       cancelled = true;
+      map.current=null;
       viewer?.destroy();
     };
   }, [epsgLon, epsgLat, siteLabel]);
 
-  return <div ref={ref} className="engine-view" />;
+  return <><div ref={ref} className="engine-view" />
+    <section className="mapPanel">
+      <b>{t(lang,"layers")} · DEMO</b>
+      {(["satellite","gis","drilling"] as const).map(key=><label key={key}>
+        <input type="checkbox" defaultChecked={flags.current[key]} onChange={e=>toggle(key,e.target.checked)}/>{t(lang,key)}
+      </label>)}
+      {offline && <small role="status">{t(lang,"satellite")} · {t(lang,"networkFailed")}</small>}
+      <div className="flex gap-2">
+        <button aria-label="Zoom in" onClick={()=>map.current?.camera.zoomIn()}>＋</button>
+        <button aria-label="Zoom out" onClick={()=>map.current?.camera.zoomOut()}>−</button>
+        <button onClick={openSection}>{t(lang,"live")} →</button>
+      </div>
+    </section></>;
 }

@@ -1,3 +1,5 @@
+import { Grid2X2, Play, Pause, Maximize, X, Send, Mountain } from "lucide-react";
+import "./studio.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Command } from "cmdk";
 import {
@@ -139,7 +141,18 @@ export default function App() {
   const [holes, setHoles] = useState<Array<Record<string, unknown>>>([]);
   const [selectedHole, setSelectedHole] = useState<Record<string, unknown> | null>(null);
   const [gis, setGis] = useState<{ features: Array<{ properties: { id: string; name: string; nameMn: string } }> } | null>(null);
-  const [stageIdx, setStageIdx] = useState(4);
+  const [stageIdx, setStageIdx] = useState(0);
+  const [studio,setStudio] = useState<"model"|"quad"|"present">("model");
+  const [cover,setCover] = useState(false);
+  const quad = studio === "quad";
+  const present = studio === "present";
+  const globe = viewMode === "globe";
+  const enterStudio = (mode: typeof studio) => {
+    setViewMode("local");
+    setPlaying(false);
+    setStudio(mode);
+    setCover(mode==="present" && projectId==="openpit" && !shareId && !uploadedRef.current.length);
+  };
   const [playing, setPlaying] = useState(false);
   const [compareLeft, setCompareLeft] = useState("2024 Q1");
   const [compareRight, setCompareRight] = useState("2026 Q2");
@@ -239,7 +252,7 @@ export default function App() {
           const record = await res.json();
           if (cancelled) return;
           setShareRoleActive((record.role as ShareRole) || "viewer");
-          if (record.lang) setLang(record.lang);
+          if (LANGS.some(l=>l.id===record.lang)) setLang(record.lang);
           await applyShare(instance, record.payload);
         } else {
           await instance.loadProject("openpit");
@@ -272,16 +285,28 @@ export default function App() {
   }, [bindViewer, readOnly]);
 
   useEffect(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    v.showMapLayers(leftTab==="gis" && !present && !quad);
+    v.split = quad;
+    v.bearing = azimuth;
+    v.resize();
+  }, [quad, azimuth, viewEpoch, viewMode, ready, present, leftTab]);
+
+  useEffect(() => {
+    const sync = () => { if (!document.fullscreenElement) { setPlaying(false);setStudio("model"); } };
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  useEffect(() => {
     if (!playing) return;
     const id = window.setInterval(() => {
-      setStageIdx((idx) => {
-        const next = (idx + 1) % STAGES.length;
-        viewer()?.setTimelineStage(STAGES[next]);
-        return next;
-      });
+      setStageIdx(idx => (idx + 1) % STAGES.length);
     }, 1400);
     return () => window.clearInterval(id);
   }, [playing]);
+  useEffect(()=>{ if(ready) viewerRef.current?.setTimelineStage(STAGES[stageIdx]); },[stageIdx,ready,projectId]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -296,6 +321,7 @@ export default function App() {
         setCmdOpen(true);
       }
       if (ev.key === "Escape") {
+        setPlaying(false);setStudio("model");
         setCmdOpen(false);
         setImportOpen(false);
         setShareOpen(false);
@@ -421,7 +447,7 @@ export default function App() {
     const data = await res.json();
     const url = `${window.location.origin}/share/${data.id}?lang=${lang}`;
     setShareUrl(url);
-    setEmbed(`<iframe src="${url}" width="100%" height="640" title="MineView Cloud"></iframe>`);
+    setEmbed(`<iframe src="${url}" width="100%" height="640" title="MineView Rainy"></iframe>`);
   }
 
   async function askAi() {
@@ -438,7 +464,7 @@ export default function App() {
       void refreshReport(data.action.cutoff, data.action.field);
     }
     if (data.action?.type === "compare") {
-      setViewMode("compare");
+      setPlaying(false);setStudio("model");setViewMode("compare");
       const diff = await fetch(`/api/v1/compare?left=${encodeURIComponent(data.action.left)}&right=${encodeURIComponent(data.action.right)}`).then((r) => r.json());
       setCompare(diff);
     }
@@ -494,6 +520,12 @@ export default function App() {
     if (label === "Grade") return t(lang, "grade");
     return label;
   };
+  const languageMenu = <select aria-label="Language" value={lang} onChange={e=>setLang(e.target.value as Lang)} className="language">
+    {LANGS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+  </select>;
+  const logo = <a className="brand" href="mailto:business@rainy.studio" title="Rainy Studio · business@rainy.studio">
+    <img src="/favicon.svg" alt="" width="34"/><span>MineView <em>Rainy</em><small>RAINY STUDIO</small></span>
+  </a>;
   const layerSwatch = (kind: LayerState["kind"]) => (
     kind === "blocks" ? "#f59e0b" : kind === "drillholes" ? "#22d3ee" : kind === "surface" ? "#34d399" : kind === "lines" ? "#fb923c" : kind === "points" ? "#a78bfa" : "#94a3b8"
   );
@@ -502,9 +534,19 @@ export default function App() {
   return (
     <TooltipProvider>
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-[var(--line)] bg-[var(--header)] px-3">
-        <img src="/favicon.svg" alt="" className="h-6 w-6 shrink-0" />
-        <strong className="shrink-0 text-sm">MineView</strong>
+      <header className="studio-head">
+        {logo}
+        <nav>
+        {!present && <>
+        <button className={quad?"hot":""} title={t(lang,"split")} aria-label={t(lang,"split")} onClick={()=>enterStudio(quad?"model":"quad")}><Grid2X2 size={17}/>{t(lang,"split")}</button>
+        <button className="hot" onClick={()=>enterStudio("present")}><Play size={15}/>{t(lang,"present")}</button>
+        </>}
+        {present && <>
+          {projectId==="openpit" && !shareId && !uploadedRef.current.length && <button onClick={()=>{setPlaying(false);setCover(!cover)}}>{cover?t(lang,"local3d"):t(lang,"cover")}</button>}
+          <button aria-label="Fullscreen" onClick={()=>void document.documentElement.requestFullscreen()?.catch(()=>setToast(t(lang,"viewFailed")))}><Maximize size={17}/></button>
+          <button onClick={()=>{if(document.fullscreenElement) void document.exitFullscreen(); enterStudio("model")}}><X size={16}/>{t(lang,"close")}</button>
+        </>}
+        {!present && !quad && <>
         <Select
           value={projectId}
           disabled={readOnly}
@@ -529,12 +571,12 @@ export default function App() {
             ["compare", Columns2, "modeCompare"],
           ] as const).map(([mode, Icon, key]) => (
             <button
-              key={mode}
+              key={mode} title={t(lang, key)} aria-label={t(lang, key)}
               className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] ${viewMode === mode ? "bg-amber-500/20 text-amber-600" : "text-[var(--muted)] hover:bg-[var(--hover)]"}`}
               onClick={() => setViewMode(mode)}
             >
               <Icon className="h-3.5 w-3.5" />
-              {t(lang, key)}
+              {mode==="globe"?"CesiumJS 3D":t(lang, key)}
             </button>
           ))}
         </div>
@@ -542,28 +584,38 @@ export default function App() {
         <Button onClick={() => setAiOpen(true)}><Sparkles className="h-3.5 w-3.5" />AI</Button>
         <Button onClick={() => setApiOpen(true)}>API</Button>
         <Button variant="primary" onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
+        <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
+        </>}
+        </nav>
         <Tip label={theme === "dark" ? t(lang, "themeLight") : t(lang, "themeDark")}>
           <Button variant="ghost" size="icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>
         </Tip>
-        <Select
-          value={lang}
-          onValueChange={(value) => setLang(value as Lang)}
-          options={LANGS.map((item) => ({ value: item.id, label: item.id.toUpperCase() }))}
-          className="w-[72px] max-w-[72px]"
-        />
-        <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
+        {languageMenu}
       </header>
 
-      {crsOpen && (
+      {!present && !quad && crsOpen && (
         <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--panel)] px-3 py-2">
           <Select value={String(epsg)} onValueChange={(value) => setEpsg(Number(value))} options={CRS.map((item) => ({ value: String(item.epsg), label: item.label }))} />
           <Button onClick={() => setUnits(units === "metric" ? "imperial" : "metric")}>{units === "metric" ? t(lang, "unitsMetric") : t(lang, "unitsImperial")}</Button>
         </div>
       )}
 
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="workspace flex min-h-0 min-w-0 flex-1" data-studio={globe?"globe":studio}>
+        {quad && <div className="rail">
+          <button title={t(lang,"local3d")} onClick={()=>enterStudio("model")}><Box/></button>
+          <button title={t(lang,"globe")} onClick={()=>{setStudio("model");setViewMode("globe")}}><Globe2/></button>
+          {(["iso","plan","north","east","reset"] as const).map((v,i)=><button key={v} title={v} onClick={()=>viewer()?.cameraPreset(v)}>{[<Mountain/>,<Map/>, "N","E",<Crosshair/>][i]}</button>)}
+        </div>}
+        {present && <section className="summary">
+          <h1>{projectId==="openpit"?t(lang,"copper"):projectLabel}</h1>
+          <p>{STAGES[stageIdx]}</p>
+          {resources && <><div>{t(lang,"kpiTonnage")}<strong>{(resources.tonnage/1e6).toLocaleString(lang,{maximumFractionDigits:3})} Mt</strong></div>
+          <div>{resources.gradeLabel}<strong>{resources.averageGrade.toFixed(2)} {resources.gradeUnit}</strong></div></>}
+          <small>{projectId!=="custom"?"DEMO · ":""}{cover?t(lang,"cover"):projectLabel}</small>
+          <a href="mailto:business@rainy.studio">business@rainy.studio</a>
+        </section>}
         <aside className={`flex shrink-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${leftOpen ? "w-[272px]" : "w-10"}`}>
           <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-[var(--muted)]">
             {leftOpen && <span>{t(lang, "layers")}</span>}
@@ -611,7 +663,7 @@ export default function App() {
                       <Button size="sm" onClick={() => setPlaying((v) => !v)}>{playing ? t(lang, "pause") : t(lang, "play")}</Button>
                       <span className="tabular text-xs">{STAGES[stageIdx]}</span>
                     </div>
-                    <Slider min={0} max={4} step={1} value={stageIdx} onValueChange={(value) => { setStageIdx(value); viewer()?.setTimelineStage(STAGES[value]); }} />
+                    <Slider min={0} max={4} step={1} value={stageIdx} onValueChange={(value) => { setStageIdx(value); }} />
                   </div>
                 )}
               </div>
@@ -620,17 +672,23 @@ export default function App() {
         </aside>
 
         <div
-          className="relative min-w-0 flex-1 bg-[var(--viewport)]"
+          className="stage relative min-w-0 flex-1 bg-[var(--viewport)]"
           onDragOver={(e) => { e.preventDefault(); if (!readOnly) setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) void ingestFiles(e.dataTransfer.files); }}
         >
           <ErrorBoundary key={`three-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
-            <canvas ref={canvasRef} className="viewport-canvas" style={{ display: viewMode === "local" || viewMode === "compare" ? "block" : "none" }} />
+            <canvas ref={canvasRef} className="viewport-canvas" style={{ display: !(present && cover) && (viewMode === "local" || viewMode === "compare") ? "block" : "none" }} />
           </ErrorBoundary>
+          {present && cover && <img className="hero" alt={t(lang,"cover")} src="/copper.webp"/>}
+          {quad && <div className="quadrants">
+            <div>{t(lang,"perspective")}</div><div>{t(lang,"xray")}</div>
+            <div>{t(lang,"plan")}<i style={{transform:"rotate("+(azimuth-90)+"deg)"}}>A<span>A′</span></i></div>
+            <div>{t(lang,"live")}<label>{azimuth}° <input aria-label={t(lang,"azimuth")} type="range" min="0" max="360" value={azimuth} onChange={e=>setAzimuth(+e.target.value)}/></label></div>
+          </div>}
           <Suspense fallback={<div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs">{t(lang, "loading")}</div>}>
             <ErrorBoundary key={`globe-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
-              {viewMode === "globe" && <CesiumView epsgLon={crs.lon} epsgLat={crs.lat} siteLabel={t(lang, "mineSite")} />}
+              {viewMode === "globe" && <CesiumView lang={lang} openSection={()=>enterStudio("quad")} epsgLon={crs.lon} epsgLat={crs.lat} siteLabel={t(lang, "mineSite")} />}
             </ErrorBoundary>
             <ErrorBoundary key={`vtk-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
               {viewMode === "scientific" && <VtkView gradeField={gradeField} />}
@@ -640,10 +698,10 @@ export default function App() {
             </ErrorBoundary>
           </Suspense>
           {shareId && <div className="absolute left-3 top-3 z-10 rounded-full border border-emerald-400/40 bg-emerald-950/80 px-2 py-1 text-[11px] text-emerald-200">{t(lang, "viewerMode")}</div>}
-          <div className="absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
+          <div className="compass absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
             <Compass className="h-5 w-5 text-rose-400" />
           </div>
-          {(viewMode === "local" || viewMode === "compare") && (
+          {!quad && !present && (viewMode === "local" || viewMode === "compare") && (
             <div className="absolute bottom-[4.5rem] right-3 z-10 w-28 rounded-lg border border-[var(--line)] bg-[var(--dock)] p-2 shadow-lg backdrop-blur-md">
               <div className="mb-1 text-[10px] text-[var(--muted)]">{legend.title}</div>
               <div className="h-2 rounded-full" style={{ background: "linear-gradient(90deg,#313695,#74add1,#fee090,#f46d43,#a50026)" }} />
@@ -654,7 +712,7 @@ export default function App() {
               </div>
             </div>
           )}
-          {(viewMode === "local" || viewMode === "compare") && (
+          {!quad && !present && (viewMode === "local" || viewMode === "compare") && (
             <div className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--dock)] p-1 shadow-2xl backdrop-blur-md">
               <Tip label={t(lang, "orbit")}><Button variant={tool === "orbit" ? "active" : "ghost"} size="icon" onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><Orbit className="h-4 w-4" /></Button></Tip>
               <Tip label={t(lang, "selectTool")}><Button variant="ghost" size="icon" onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><MousePointer2 className="h-4 w-4" /></Button></Tip>
@@ -710,6 +768,18 @@ export default function App() {
           {dragOver && <div className="absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-amber-400 bg-black/50">{t(lang, "dropFiles")}</div>}
         </div>
 
+        {quad && <section className="copilot">
+          <h2><Sparkles color="#ff701f"/>AI Copilot</h2>
+          <small>DEMO · {t(lang,"projectOpenPit")}</small>
+          <div className="conversation">{aiLog.map((line,i)=><p key={i}>{line}</p>)}</div>
+          <b>{legend.title}</b>
+          <div className="spectrum"></div>
+          <div className="flex justify-between"><span>{legend.min}</span><span>{legend.max}</span></div>
+          <form onSubmit={e=>{e.preventDefault();if(aiText.trim()){setAiLog(log=>[...log,aiText]);void askAi().catch(()=>setAiLog(log=>[...log,t(lang,"networkFailed")]));setAiText("")}}}>
+            <input value={aiText} placeholder={t(lang,"askAi")} onChange={e=>setAiText(e.target.value)}/>
+            <button aria-label={t(lang,"send")}><Send size={18}/></button>
+          </form>
+        </section>}
         <aside className={`flex shrink-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${rightOpen ? "w-[304px]" : "w-10"}`}>
           <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-[var(--muted)]">
             <button onClick={() => setRightOpen((v) => !v)}>{rightOpen ? "⟩" : "⟨"}</button>
@@ -884,7 +954,14 @@ export default function App() {
         </aside>
       </div>
 
-      <footer className="flex h-7 shrink-0 items-center justify-between gap-3 overflow-hidden whitespace-nowrap border-t border-[var(--line)] bg-[var(--status)] px-3 font-mono text-xs text-[var(--muted)]">
+      {(quad || present) && resources && <div className="timebar">
+        <b>4D · {t(lang,"timeline")}</b>
+        <button aria-label={playing?t(lang,"pause"):t(lang,"play")} onClick={()=>{setCover(false);setPlaying(!playing)}}>{playing?<Pause/>:<Play/>}</button>
+        <div><div className="flex justify-between">{STAGES.map((v,i)=><span key={v} className={stageIdx===i?"current":""}>{v}</span>)}</div>
+        <input type="range" aria-label={t(lang,"timeline")} min={0} max={STAGES.length-1} value={stageIdx} onChange={e=>{setPlaying(false);setCover(false);setStageIdx(+e.target.value)}}/></div>
+      </div>}
+      {!present && <footer className="flex h-7 shrink-0 items-center justify-between gap-3 overflow-hidden whitespace-nowrap border-t border-[var(--line)] bg-[var(--status)] px-3 font-mono text-xs text-[var(--muted)]">
+        <a href="mailto:business@rainy.studio">Rainy Studio · business@rainy.studio</a>
         <div className="tabular">
           {hover
             ? `E ${fmt(convertLength(hover.easting, units))}  N ${fmt(convertLength(hover.northing, units))}  Z ${fmt(convertLength(hover.elevation, units))} ${lengthLabel}`
@@ -895,7 +972,7 @@ export default function App() {
         <div className="tabular">
           FPS {perf ? perf.fps.toFixed(0) : "—"} · BVH {perf?.bvhEnabled ? t(lang, "bvhOn") : t(lang, "bvhOff")} · {t(lang, "arrowIpc")} · {storageProvider === "s3" ? t(lang, "storageS3") : t(lang, "storageLocal")}
         </div>
-      </footer>
+      </footer>}
 
       <input ref={fileRef} className="hidden" type="file" multiple accept=".glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.str,.dtm,.json,.geojson,.omf,.las,.laz" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
 
@@ -908,9 +985,9 @@ export default function App() {
             <Command.List className="max-h-72 overflow-auto p-2 text-sm">
               <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { void switchProject("openpit"); setCmdOpen(false); }}>{t(lang, "projectOpenPit")}</Command.Item>
               <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { void switchProject("underground"); setCmdOpen(false); }}>{t(lang, "projectUg")}</Command.Item>
-              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setViewMode("globe"); setCmdOpen(false); }}>{t(lang, "modeGlobe")}</Command.Item>
-              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setViewMode("pointcloud"); setCmdOpen(false); }}>{t(lang, "modeCloud")}</Command.Item>
-              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setViewMode("scientific"); setCmdOpen(false); }}>{t(lang, "modeVtk")}</Command.Item>
+              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setStudio("model"); setPlaying(false); setViewMode("globe"); setCmdOpen(false); }}>{t(lang, "modeGlobe")}</Command.Item>
+              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setStudio("model"); setPlaying(false); setViewMode("pointcloud"); setCmdOpen(false); }}>{t(lang, "modeCloud")}</Command.Item>
+              <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setStudio("model"); setPlaying(false); setViewMode("scientific"); setCmdOpen(false); }}>{t(lang, "modeVtk")}</Command.Item>
               <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setImportOpen(true); setCmdOpen(false); }}>{t(lang, "upload")}</Command.Item>
               <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setShareOpen(true); setCmdOpen(false); }}>{t(lang, "share")}</Command.Item>
               <Command.Item className="rounded px-2 py-1.5 data-[selected=true]:bg-[var(--hover)]" onSelect={() => { setAiOpen(true); setCmdOpen(false); }}>{t(lang, "ai")}</Command.Item>

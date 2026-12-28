@@ -7,7 +7,7 @@ import "./index.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ErrorBoundary title="MineView Cloud" retryLabel="Reload" onReset={() => window.location.reload()}>
+    <ErrorBoundary title="MineView Rainy · Rainy Studio" retryLabel="Reload" onReset={() => window.location.reload()}>
       <BrowserRouter>
         <App />
       </BrowserRouter>

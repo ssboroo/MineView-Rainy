@@ -1,4 +1,4 @@
-export type Lang = "mn" | "en" | "ru" | "zh" | "es" | "fr";
+export type Lang = "mn" | "en" | "ru" | "zh" | "es" | "fr" | "de" | "pt";
 export type UnitSystem = "metric" | "imperial";
 export type ViewMode = "local" | "globe" | "pointcloud" | "scientific" | "compare";
 export type MeasureMode = "distance" | "area" | "volume";

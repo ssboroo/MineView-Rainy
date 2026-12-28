@@ -1,3 +1,4 @@
+import { OrthographicCamera, PCFShadowMap, SRGBColorSpace } from "three";
 import {
   AmbientLight,
   AxesHelper,
@@ -111,6 +112,12 @@ function makeLabelSprite(text: string, color = "#f8fafc"): Sprite {
 }
 
 export class MineViewer {
+  split = false;
+  bearing = 35;
+  private ceiling = Infinity;
+  private readonly sun = new DirectionalLight(0xfff4e0, 1.85);
+  private readonly observer = new ResizeObserver(() => this.resize());
+  private readonly ortho = new OrthographicCamera();
   readonly renderer: WebGLRenderer;
   readonly scene = new Scene();
   readonly camera: PerspectiveCamera;
@@ -178,7 +185,14 @@ export class MineViewer {
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
     this.scene.add(new HemisphereLight(0xdbeafe, 0x1e293b, 0.72));
     this.scene.add(new AmbientLight(0xffffff, 0.22));
-    const sun = new DirectionalLight(0xfff4e0, 1.28);
+    const sun = this.sun;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.normalBias = 0.8;
+    this.scene.add(sun.target);
+    if (canvas.parentElement) this.observer.observe(canvas.parentElement);
     sun.position.set(0.55, -0.85, 1.15);
     this.scene.add(sun);
     const fill = new DirectionalLight(0x9ecbff, 0.42);
@@ -215,16 +229,17 @@ export class MineViewer {
     if (ctx) {
       const gradient = ctx.createRadialGradient(256, 170, 30, 256, 256, 380);
       if (theme === "light") {
-        gradient.addColorStop(0, "#f4f7fb");
-        gradient.addColorStop(1, "#cfd9e6");
+        gradient.addColorStop(0, "#ffffff");
+        gradient.addColorStop(1, "#f6f5f3");
       } else {
-        gradient.addColorStop(0, "#0b1120");
-        gradient.addColorStop(1, "#060911");
+        gradient.addColorStop(0, "#27282c");
+        gradient.addColorStop(1, "#101115");
       }
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, 512, 512);
     }
     const texture = new CanvasTexture(canvas);
+    texture.colorSpace = SRGBColorSpace;
     texture.needsUpdate = true;
     return texture;
   }
@@ -238,6 +253,8 @@ export class MineViewer {
     this.disposeObject(this.compareGroup);
     if (this.scene.background instanceof CanvasTexture) this.scene.background.dispose();
     this.controls.dispose();
+    this.observer.disconnect();
+    this.sun.shadow.dispose();
     this.renderer.dispose();
     window.removeEventListener("resize", this.resize);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
@@ -282,6 +299,8 @@ export class MineViewer {
   async loadProject(id: ProjectId): Promise<void> {
     this.clearScene();
     this.projectId = id;
+    this.ceiling = Infinity;
+    this.sun.castShadow = id === "openpit";
     if (id === "openpit") {
       const pit = createOpenPitScene();
       this.root.add(pit.group);
@@ -365,6 +384,7 @@ export class MineViewer {
   setLayerVisible(id: string, visible: boolean): void {
     const layer = this.layers.find((l) => l.id === id);
     if (!layer) return;
+    this.renderer.shadowMap.needsUpdate = true;
     layer.visible = visible;
     layer.objects.forEach((o) => {
       o.visible = visible;
@@ -464,17 +484,8 @@ export class MineViewer {
     if (!this.blockMesh) return;
     const order = ["2024 Q1", "2024 Q3", "2025 Q1", "2025 Q4", "2026 Q2"];
     const idx = Math.max(0, order.indexOf(stage));
+    this.ceiling = idx === 0 ? Infinity : 1230 - idx * 40;
     this.applyCutoff();
-    const elevCut = 1230 - idx * 16;
-    const matrix = new Matrix4();
-    this.blocks.forEach((b, i) => {
-      if (b.z > elevCut) {
-        matrix.makeTranslation(b.x, b.y, b.z);
-        matrix.scale(new Vector3());
-        this.blockMesh!.setMatrixAt(i, matrix);
-      }
-    });
-    this.blockMesh.instanceMatrix.needsUpdate = true;
   }
 
   setCompareStages(enabled: boolean): void {
@@ -506,6 +517,8 @@ export class MineViewer {
       }
     }
   }
+
+  showMapLayers(show:boolean):void { this.gisGroup.visible = show; }
 
   setStreamStats(raw: number, compressed: number): void {
     this.rawBytes += raw;
@@ -574,7 +587,7 @@ export class MineViewer {
   }
 
   snapshot(): string {
-    this.renderer.render(this.scene, this.camera);
+    this.drawStudio();
     return this.canvas.toDataURL("image/png");
   }
 
@@ -592,6 +605,67 @@ export class MineViewer {
     this.canvas.addEventListener("webglcontextrestored", this.onContextRestored);
   }
 
+  private drawStudio(): void {
+    const r = this.renderer;
+    if (!this.split) return r.render(this.scene, this.camera);
+    const w = this.canvas.clientWidth / 2, h = this.canvas.clientHeight / 2;
+    if (!w || !h) return;
+    const c = boundsCenter(this.bounds);
+    const center = new Vector3(c.x,c.y,c.z);
+    const size = boundsSize(this.bounds);
+    const span = size * 0.58;
+    const aspect = w/h;
+    const camera = this.ortho;
+    Object.assign(camera,{left:-span*Math.max(1,aspect), right:span*Math.max(1,aspect),
+      top:span*Math.max(1,1/aspect), bottom:-span*Math.max(1,1/aspect), near:0.01, far:size*6});
+    camera.updateProjectionMatrix();
+    const pane = (x:number,y:number,cam:PerspectiveCamera|OrthographicCamera) => {
+      r.setViewport(x,y,w,h);
+      r.setScissor(x,y,w,h);
+      r.render(this.scene,cam);
+    };
+    const original = r.clippingPlanes;
+    const restore: Array<() => void> = [];
+    r.setScissorTest(true);
+    try {
+      pane(0,h,this.camera);
+      for (const layer of this.layers) {
+        if (layer.kind !== "surface" && layer.kind !== "mesh") continue;
+        this.forEachMaterial(layer,m => {
+          const saved = {opacity:m.opacity,transparent:m.transparent,wireframe:m.wireframe,depthWrite:m.depthWrite};
+          restore.push(()=>Object.assign(m,saved));
+          Object.assign(m,{opacity:0.18,transparent:true,wireframe:false,depthWrite:false});
+        });
+      }
+      // Reveal the interior grades instead of the low-grade outer shell.
+      if (this.blockMesh) {
+        const material = this.blockMesh.material as MeshStandardMaterial;
+        const saved = material.clippingPlanes;
+        const inward = center.clone().sub(this.camera.position).setZ(0).normalize();
+        material.clippingPlanes = [...(saved ?? []),new Plane().setFromNormalAndCoplanarPoint(inward,center)];
+        restore.push(()=>{material.clippingPlanes=saved});
+      }
+      pane(w,h,this.camera);
+      while (restore.length) restore.pop()!();
+      camera.up.set(0,1,0);
+      camera.position.copy(center).add(new Vector3(0,0,size*2));
+      camera.lookAt(center);
+      pane(0,0,camera);
+      const a = this.bearing*Math.PI/180;
+      const normal = new Vector3(Math.cos(a),-Math.sin(a),0);
+      camera.up.set(0,0,1);
+      camera.position.copy(center).addScaledVector(normal,size*2);
+      camera.lookAt(center);
+      r.clippingPlanes = [new Plane().setFromNormalAndCoplanarPoint(normal.negate(),center)];
+      pane(w,0,camera);
+    } finally {
+      restore.reverse().forEach(fn=>fn());
+      r.clippingPlanes = original;
+      r.setScissorTest(false);
+      r.setViewport(0,0,w*2,h*2);
+    }
+  }
+
   private loop = (): void => {
     if (this.disposed) return;
     this.anim = requestAnimationFrame(this.loop);
@@ -602,9 +676,10 @@ export class MineViewer {
       this.controls.target.lerpVectors(this.fly.fromTgt, this.fly.toTgt, k);
       if (this.fly.t >= 1) this.fly = null;
     }
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     this.controls.update();
     this.applyFrustumCulling();
-    this.renderer.render(this.scene, this.camera);
+    this.drawStudio();
     this.frames += 1;
     const now = performance.now();
     if (now - this.lastFps > 500) {
@@ -675,8 +750,10 @@ export class MineViewer {
   private pick(ev: PointerEvent): { point: Vector3; object: Object3D; instanceId?: number } | null {
     const started = performance.now();
     const rect = this.canvas.getBoundingClientRect();
-    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    const factor = this.split ? 2 : 1;
+    if (this.split && (ev.clientX-rect.left>rect.width/2 || ev.clientY-rect.top>rect.height/2)) return null;
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 * factor - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 * factor + 1;
     this.raycaster.firstHitOnly = true;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const targets: Object3D[] = [];
@@ -861,6 +938,8 @@ export class MineViewer {
     const grid = new GridHelper(size * 1.4, 20, 0x334155, 0x1e293b);
     grid.rotation.x = Math.PI / 2;
     grid.position.set(c.x, c.y, this.bounds.min.z - 2);
+    grid.material.transparent = true;
+    grid.material.opacity = 0.25;
     grid.userData.skipPick = true;
     this.root.add(grid);
     const axes = new AxesHelper(Math.max(30, size * 0.08));
@@ -900,7 +979,13 @@ export class MineViewer {
     if (kind === "plan") pos.set(c.x, c.y, c.z + size * 1.35);
     else if (kind === "north") pos.set(c.x, c.y - size * 1.4, c.z + size * 0.25);
     else if (kind === "east") pos.set(c.x + size * 1.4, c.y, c.z + size * 0.25);
+    else if (this.projectId === "openpit") pos.set(c.x + size * 0.42,c.y-size*1.44,c.z+size*0.64);
     else pos.set(c.x + size * 0.85, c.y - size * 0.95, c.z + size * 0.7);
+    this.sun.target.position.copy(target);
+    this.sun.position.copy(target).addScaledVector(new Vector3(0.55,-0.85,1.15),size);
+    Object.assign(this.sun.shadow.camera,{left:-size,right:size,top:size,bottom:-size,far:4*size});
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
     this.camera.near = Math.max(0.2, size / 500);
     this.camera.far = size * 40;
     this.camera.updateProjectionMatrix();
@@ -926,7 +1011,7 @@ export class MineViewer {
       return;
     }
     const field = this.gradeField === "lithology" ? "cu" : this.gradeField;
-    const stats = applyBlockCutoff(this.blockMesh, this.blocks, this.gradeField === "lithology" ? 0 : this.cutoff, field, this.lithology);
+    const stats = applyBlockCutoff(this.blockMesh, this.blocks, this.gradeField === "lithology" ? 0 : this.cutoff, field, this.lithology, this.ceiling);
     this.events.onResources?.({
       blockCount: this.blocks.length,
       visibleBlocks: stats.visible,

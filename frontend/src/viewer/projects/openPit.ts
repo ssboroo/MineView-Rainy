@@ -85,7 +85,7 @@ function pitElevation(x: number, y: number): number {
 }
 
 function buildSurface(): Mesh {
-  const n = 96;
+  const n = 128;
   const extent = 280;
   const positions: number[] = [];
   const colors: number[] = [];
@@ -98,7 +98,8 @@ function buildSurface(): Mesh {
       const z = pitElevation(x, y);
       positions.push(ORIGIN.x + x, ORIGIN.y + y, z);
       const t = (z - (ORIGIN.z - 150)) / 190;
-      rampColor(t, color);
+      color.set("#625c58").lerp(new Color("#e2bb8b"), Math.min(1, t));
+      color.multiplyScalar(0.85 + 0.16 * smoothNoise(x / 9, y / 9) + 0.08 * Math.sin(z * 1.4));
       colors.push(color.r, color.g, color.b);
     }
   }
@@ -108,7 +109,32 @@ function buildSurface(): Mesh {
       const b = a + 1;
       const c = a + (n + 1);
       const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  // Back and side strata leave a viewing window toward the ore body.
+  const strata = ["#bf9466","#98674c","#74615c","#574849","#946954","#5c5458","#45424c"];
+  for (const edge of [0,1,2,3]) {
+    const start = positions.length/3;
+    const samples = 32;
+    for(let i=0;i<=n;i++){
+      const u = extent*(2*i/n-1);
+      const x = edge===0 ? -extent : edge===1 ? extent : u;
+      const y = edge===2 ? extent : edge===3 ? -extent : u;
+      const top = pitElevation(x,y);
+      const base = edge===3 ? 1258 : 960;
+      for(let j=0;j<=samples;j++){
+        const z=top+(base-top)*j/samples;
+        const band=Math.floor((top-z+6*Math.sin(u/33))/32);
+        color.set(strata[Math.min(strata.length-1,Math.max(0,band))]);
+        color.multiplyScalar(0.85+0.12*Math.sin(j*7+u/29));
+        positions.push(ORIGIN.x+x,ORIGIN.y+y,z);
+        colors.push(color.r,color.g,color.b);
+        if(i && j){
+          const a=start+i*(samples+1)+j, b=a-samples-1;
+          indices.push(a,b,b-1,a,b-1,a-1);
+        }
+      }
     }
   }
   const geo = new BufferGeometry();
@@ -123,6 +149,7 @@ function buildSurface(): Mesh {
     flatShading: false,
   });
   const mesh = new Mesh(geo, mat);
+  mesh.castShadow = mesh.receiveShadow = true;
   mesh.name = "pit-surface";
   mesh.userData.layerId = "surface";
   mesh.userData.elevationColors = colors.slice();
@@ -132,9 +159,9 @@ function buildSurface(): Mesh {
 function gradeAt(x: number, y: number, z: number): { cu: number; au: number; fe: number; lithology: string } {
   const dx = (x - ORIGIN.x - 12) / 70;
   const dy = (y - ORIGIN.y + 8) / 55;
-  const dz = (z - (ORIGIN.z - 70)) / 48;
+  const dz = (z - (ORIGIN.z - 195) - 0.44*(x-ORIGIN.x)) / 56;
   const body = Math.exp(-(dx * dx + dy * dy + dz * dz));
-  const vein = Math.exp(-(((x - ORIGIN.x + 30) / 28) ** 2 + ((y - ORIGIN.y - 20) / 80) ** 2 + ((z - (ORIGIN.z - 90)) / 36) ** 2));
+  const vein = Math.exp(-(((x - ORIGIN.x + 30) / 28) ** 2 + ((y - ORIGIN.y - 20) / 80) ** 2 + ((z - (ORIGIN.z - 175)) / 46) ** 2));
   const cu = 0.12 + body * 1.45 + vein * 0.62 + 0.05 * smoothNoise(x / 25, y / 25);
   const au = 0.08 + body * 1.95 + vein * 1.05;
   const fe = 8 + body * 22 + vein * 4;
@@ -146,7 +173,7 @@ function buildBlocks(): { records: BlockRecord[]; mesh: InstancedMesh } {
   const dx = 12;
   const dy = 12;
   const dz = 10;
-  for (let z = ORIGIN.z - 150; z <= ORIGIN.z - 20; z += dz) {
+  for (let z = ORIGIN.z - 300; z <= ORIGIN.z - 20; z += dz) {
     for (let y = ORIGIN.y - 120; y <= ORIGIN.y + 120; y += dy) {
       for (let x = ORIGIN.x - 130; x <= ORIGIN.x + 130; x += dx) {
         const g = gradeAt(x, y, z);
@@ -281,6 +308,7 @@ export function applyBlockCutoff(
   cutoff: number,
   field: "cu" | "au" | "fe",
   lithology?: string,
+  ceiling = Infinity,
 ): { visible: number; tonnage: number; avg: number } {
   const m = new Matrix4();
   const hidden = new Matrix4().makeScale(0, 0, 0);
@@ -289,7 +317,7 @@ export function applyBlockCutoff(
   let gradeSum = 0;
   records.forEach((b, i) => {
     const g = field === "cu" ? b.cu : field === "au" ? b.au : b.fe;
-    if (g >= cutoff && (!lithology || lithology === "all" || b.lithology === lithology)) {
+    if (b.z <= ceiling && g >= cutoff && (!lithology || lithology === "all" || b.lithology === lithology)) {
       m.makeTranslation(b.x, b.y, b.z);
       mesh.setMatrixAt(i, m);
       const vol = b.dx * b.dy * b.dz;

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="144" viewBox="0 0 520 144" role="img" aria-label="MineView Rainy by Rainy Studio">
+ <rect width="520" height="144" fill="#fff"/>
+ <g transform="translate(24 24) scale(2)"> <path fill="#ff812b" d="M2 14 24 3l22 11-11 5.5L24 14l-11 5.5z"/>
+ <path fill="#ff600b" d="m2 20 22 11 22-11v8L24 39 2 28z"/>
+ <path fill="#d94509" d="m2 32 22 11 22-11v4L24 47 2 36z"/>
+ <path fill="#ff660d" d="m24 18 7 3.5-7 3.5-7-3.5z"/>
+</g>
+ <g font-family="Arial, sans-serif" fill="#141519">
+  <text x="142" y="79" font-size="49" font-weight="700" letter-spacing="-2">MineView <tspan fill="#f76816">Rainy</tspan></text>
+  <text x="145" y="109" font-size="15" font-weight="600" letter-spacing="5">RAINY STUDIO</text>
+ </g>
+</svg>
