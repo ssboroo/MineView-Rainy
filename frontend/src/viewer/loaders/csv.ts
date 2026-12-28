@@ -1,3 +1,4 @@
+import type { ImportedBlock } from "../importedBlocks";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -23,21 +24,23 @@ export interface CsvTable {
   rows: string[][];
 }
 
-function splitCsvLine(line: string): string[] {
+function splitCsvLine(line: string, delimiter: string): string[] {
   const out: string[] = [];
   let cur = "";
   let q = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (c === '"') {
-      q = !q;
-    } else if ((c === "," || c === ";" || c === "\t") && !q) {
+      if (q && line[i+1] === '"') {cur += '"'; i++;}
+      else q = !q;
+    } else if (c === delimiter && !q) {
       out.push(cur.trim());
       cur = "";
     } else {
       cur += c;
     }
   }
+  if (q) throw Error("Unclosed CSV field");
   out.push(cur.trim());
   return out;
 }
@@ -45,8 +48,10 @@ function splitCsvLine(line: string): string[] {
 export function parseCsv(text: string): CsvTable {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim().length);
   if (!lines.length) return { headers: [], rows: [] };
-  const headers = splitCsvLine(lines[0]).map((h) => h.replace(/^"|"$/g, ""));
-  const rows = lines.slice(1).map(splitCsvLine);
+  // Decimal commas in semicolon and tab separated files are values, not columns.
+  const delimiter = lines[0].includes("\t") ? "\t" : lines[0].includes(";") ? ";" : ",";
+  const headers = splitCsvLine(lines[0],delimiter).map((h) => h.replace(/^"|"$/g, ""));
+  const rows = lines.slice(1).map(line=>splitCsvLine(line,delimiter));
   return { headers, rows };
 }
 
@@ -65,7 +70,8 @@ function findCol(headers: string[], aliases: string[]): number {
 
 function num(row: string[], i: number): number {
   if (i < 0) return NaN;
-  return Number(String(row[i] ?? "").replace(",", "."));
+  const value = row[i]?.trim();
+  return value ? Number(value.replace(",", ".")) : NaN;
 }
 
 export type CsvKind = "points" | "blocks" | "collars" | "intervals" | "unknown";
@@ -101,6 +107,7 @@ export function detectCsv(table: CsvTable): CsvMapping {
 
   let kind: CsvKind = "unknown";
   if (hole >= 0 && from >= 0 && to >= 0) kind = "intervals";
+  else if (x >= 0 && y >= 0 && z >= 0 && dx >= 0 && dy >= 0 && dz >= 0) kind = "blocks";
   else if (hole >= 0 && x >= 0 && y >= 0 && z >= 0 && from < 0) kind = "collars";
   else if (x >= 0 && y >= 0 && z >= 0 && (dx >= 0 || grade >= 0) && table.rows.length > 0 && dx >= 0)
     kind = "blocks";
@@ -153,42 +160,37 @@ export function csvToObject(table: CsvTable, mapping = detectCsv(table)): Group 
   }
 
   if (mapping.kind === "blocks") {
-    const records: Array<{ x: number; y: number; z: number; dx: number; dy: number; dz: number; g: number }> = [];
-    for (const row of table.rows) {
-      const x = num(row, mapping.x);
-      const y = num(row, mapping.y);
-      const z = num(row, mapping.z);
-      if (![x, y, z].every(Number.isFinite)) continue;
-      records.push({
-        x,
-        y,
-        z,
-        dx: Number.isFinite(num(row, mapping.dx)) ? num(row, mapping.dx) : 10,
-        dy: Number.isFinite(num(row, mapping.dy)) ? num(row, mapping.dy) : 10,
-        dz: Number.isFinite(num(row, mapping.dz)) ? num(row, mapping.dz) : 10,
-        g: Number.isFinite(num(row, mapping.grade)) ? num(row, mapping.grade) : 0,
-      });
+    const records: ImportedBlock[] = [];
+    const density = findCol(table.headers,["density","densitytm3","sg","bulkdensity","rho"]);
+    const cu=findCol(table.headers,["cu","cupct","cupercent"]);
+    const au=findCol(table.headers,["au","augt","augpt"]);
+    const fe=findCol(table.headers,["fe","fepct","fepercent"]);
+    for (const [i,row] of table.rows.entries()) {
+      if (row.length !== table.headers.length) throw Error("CSV row "+(i+2)+": "+table.headers.length+" columns required");
+      const read = (index:number) => {
+        const value = num(row,index);
+        return Number.isFinite(value) && value >= 0 ? value : null;
+      };
+      const x=num(row,mapping.x), y=num(row,mapping.y), z=num(row,mapping.z);
+      const dx=num(row,mapping.dx), dy=num(row,mapping.dy), dz=num(row,mapping.dz);
+      if (![x,y,z,dx,dy,dz,dx*dy*dz].every(Number.isFinite) || Math.min(dx,dy,dz)<=0) {
+        throw Error("CSV row "+(i+2)+": X, Y, Z, DX, DY, DZ");
+      }
+      records.push({rid:i+1,x,y,z,dx,dy,dz,density:read(density)||null,
+        cu:read(cu),au:read(au),fe:read(fe),lithology:row[mapping.lith] ?? ""});
     }
     if (!records.length) throw new Error("No block rows");
-    const dx = records[0].dx;
-    const dy = records[0].dy;
-    const dz = records[0].dz;
     const mesh = new InstancedMesh(
-      new BoxGeometry(dx * 0.92, dy * 0.92, dz * 0.92),
+      new BoxGeometry(0.92,0.92,0.92),
       new MeshStandardMaterial({ roughness: 0.55 }),
       records.length,
     );
     const m = new Matrix4();
-    const color = new Color();
-    const gs = records.map((r) => r.g);
-    const minG = Math.min(...gs);
-    const maxG = Math.max(...gs);
-    records.forEach((b, i) => {
-      m.makeTranslation(b.x, b.y, b.z);
-      mesh.setMatrixAt(i, m);
-      rampColor((b.g - minG) / Math.max(1e-6, maxG - minG), color);
-      mesh.setColorAt(i, color);
+    records.forEach((b,i)=>{
+      mesh.setMatrixAt(i,m.makeScale(b.dx,b.dy,b.dz).setPosition(b.x,b.y,b.z));
     });
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
     mesh.userData.layerId = "csv-blocks";
     mesh.userData.records = records;
     group.add(mesh);

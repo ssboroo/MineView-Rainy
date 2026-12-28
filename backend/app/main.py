@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .analytics import get_analytics
+from .block_export import router as block_export_router
 from .ai_assistant import ask as ai_ask, session_history, validate_sql
 from .geology import classify_resources, composite_drillholes, idw_estimate, nsr_cutoff, ordinary_kriging, swath_plots
 from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes, public_report, validate_bytes
@@ -44,6 +45,7 @@ from .production import COOKIE, authorize, validate_production
 settings = get_settings()
 validate_production(settings)
 app = FastAPI(title="MineView Rainy API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
+app.include_router(block_export_router)
 _cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
