@@ -1,0 +1,29 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+
+    app_name: str = "MineView Cloud"
+    storage_provider: str = "local"
+    database_url: str = ""
+    sqlite_path: str = str(ROOT / "data" / "mineview.sqlite")
+    local_data_dir: str = str(ROOT / "data")
+    aws_region: str = "us-east-1"
+    aws_s3_bucket: str = ""
+    aws_cloudfront_domain: str = ""
+    local_signing_secret: str = "mineview-local-dev"
+    public_base_url: str = "http://127.0.0.1:8000"
+    cors_origins: str = "*"
+    bootstrap_api_key: str = ""
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

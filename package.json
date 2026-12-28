@@ -1,0 +1,20 @@
+{
+  "name": "mineview-cloud",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MineView Cloud — international 3D mining data viewer and sharing",
+  "scripts": {
+    "dev": "concurrently -n api,web -c teal,gold \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:backend": "cd backend && PYTHONPATH=. python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "samples": "node scripts/generate-samples.mjs",
+    "cesium": "node scripts/copy-cesium.mjs",
+    "typecheck": "npm --prefix frontend run typecheck",
+    "build": "npm --prefix frontend run build",
+    "test": "cd backend && python3 -m pytest -q",
+    "start": "cd backend && PYTHONPATH=. python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
