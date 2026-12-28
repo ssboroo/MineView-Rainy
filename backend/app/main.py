@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .analytics import get_analytics
+from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes
 from .arrow_io import compressed_arrow_response
 from .audit import ROLES, list_audit, record_audit
 from .auth import create_api_key, hash_secret, require_api_key
@@ -257,9 +258,47 @@ def resource_report(body: dict) -> dict:
     return get_analytics().report(body)
 
 
+@app.get("/api/v1/datasets/{dataset_id}/export")
+def export_dataset(dataset_id: str, format: str = Query("parquet")) -> Response:
+    try:
+        if format in {"parquet", "geoparquet"}:
+            payload = get_analytics().export_parquet(dataset_id)
+            return Response(content=payload, media_type="application/vnd.apache.parquet")
+        raise HTTPException(status_code=400, detail="Unsupported export format")
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown dataset")
+
+
+@app.post("/api/v1/import/omf")
+async def import_omf(file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    result = parse_omf_bytes(data)
+    record_audit("import.omf", "ui", {"name": file.filename})
+    return result
+
+
+@app.post("/api/v1/import/las")
+async def import_las(file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    result = parse_las_bytes(data)
+    record_audit("import.las", "ui", {"name": file.filename, "points": result["pointCount"]})
+    return result
+
+
+@app.post("/api/v1/import/dxf")
+async def import_dxf(file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    result = parse_dxf_bytes(data)
+    record_audit("import.dxf", "ui", {"name": file.filename, "layers": result["layerCount"]})
+    return result
+
+
 @app.post("/api/v1/reports/resources/export")
 def export_report(body: dict, format: str = Query("json")) -> Response:
     report = get_analytics().report(body)
+    if format in {"parquet", "geoparquet"}:
+        payload = get_analytics().export_parquet("openpit-blocks", body)
+        return Response(content=payload, media_type="application/vnd.apache.parquet")
     if format == "csv":
         buf = io.StringIO()
         writer = csv.writer(buf)

@@ -11,6 +11,8 @@ import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { csvToObject, parseCsv } from "./csv";
 import { parseDxf } from "./dxf";
+import { parseDxfWithLibrary } from "./dxfParser";
+import { parseLasFile } from "./las";
 import { parseMeshJson } from "./meshjson";
 import { parseSurpacDtm, parseSurpacStr } from "./surpac";
 
@@ -54,7 +56,7 @@ export async function loadUserFile(file: File): Promise<{ group: Group; layerNam
     group.add(parseSurpacDtm(await file.text()));
     return { group, layerName: name };
   }
-  if (ext === "json" || ext === "omf" || ext === "geojson") {
+  if (ext === "json" || ext === "geojson") {
     const text = await file.text();
     const parsed = JSON.parse(text) as { type?: string; features?: unknown };
     if (parsed.type === "FeatureCollection" || parsed.features) {
@@ -64,8 +66,31 @@ export async function loadUserFile(file: File): Promise<{ group: Group; layerNam
     group.add(parseMeshJson(text));
     return { group, layerName: name };
   }
+  if (ext === "omf") {
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch("/api/v1/import/omf", { method: "POST", body });
+    if (!res.ok) throw new Error("OMF import failed");
+    const omf = await res.json() as {
+      surfaces: Array<{ name: string; vertices: number[][]; triangles: number[][] }>;
+      pointSets: Array<{ name: string; vertices: number[][] }>;
+      lineSets: Array<{ name: string; vertices: number[][]; segments: number[][] }>;
+    };
+    const { omfToGroup } = await import("./omf");
+    group.add(omfToGroup(omf));
+    return { group, layerName: name };
+  }
+  if (ext === "las" || ext === "laz") {
+    group.add(await parseLasFile(file));
+    return { group, layerName: name };
+  }
   if (ext === "dxf") {
-    group.add(parseDxf(await file.text()));
+    const text = await file.text();
+    try {
+      group.add(parseDxfWithLibrary(text));
+    } catch {
+      group.add(parseDxf(text));
+    }
     return { group, layerName: name };
   }
   if (ext === "obj") {

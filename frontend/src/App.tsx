@@ -1,5 +1,28 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Command } from "cmdk";
+import {
+  Box,
+  Cloud,
+  Columns2,
+  Compass,
+  Crosshair,
+  Globe2,
+  Layers,
+  Map,
+  MousePointer2,
+  Orbit,
+  Pin,
+  Ruler,
+  Scan,
+  Share2,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { useLocation } from "react-router-dom";
+import { Button } from "./components/ui/button";
+import { Select } from "./components/ui/select";
+import { Slider } from "./components/ui/slider";
+import { Switch } from "./components/ui/switch";
 import { detectLang, LANGS, layerName, persistLang, t } from "./i18n";
 import type {
   Annotation,
@@ -21,7 +44,7 @@ import type {
   Vec3,
   ViewMode,
 } from "./types";
-import { convertArea, convertLength, convertMass, convertVolume, goldGrade, lengthUnit, massUnit } from "./units";
+import { convertLength, convertMass, convertVolume, goldGrade, lengthUnit, massUnit } from "./units";
 import { MineViewer, type PerfStats } from "./viewer/MineViewer";
 import { fileToStored, storedToFile } from "./viewer/loaders/files";
 
@@ -122,6 +145,11 @@ export default function App() {
   const [audit, setAudit] = useState<Array<Record<string, unknown>>>([]);
   const [pcColor, setPcColor] = useState<"elevation" | "rgb" | "intensity">("elevation");
   const [budget, setBudget] = useState(8000);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [shadeOpen, setShadeOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [crsOpen, setCrsOpen] = useState(false);
+  const [hudOpen, setHudOpen] = useState(true);
   const uploadedRef = useRef<File[]>([]);
 
   const readOnly = Boolean(shareId) && shareRoleActive === "viewer";
@@ -230,6 +258,10 @@ export default function App() {
       if (ev.key === "c" || ev.key === "C") { setSectionOn(true); setRightTab("section"); }
       if (ev.key === "a" || ev.key === "A") { setTool("annotate"); viewer()?.setTool("annotate"); }
       if (ev.key === "?") setHelpOpen(true);
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        setCmdOpen(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -383,422 +415,345 @@ export default function App() {
   const lengthLabel = lengthUnit(units);
   const massLabel = massUnit(units);
 
+  const curve = Array.isArray(serverReport?.gradeTonnage)
+    ? (serverReport?.gradeTonnage as Array<{ cutoff: number; tonnage: number }>)
+    : [];
+  const curveMax = Math.max(1, ...curve.map((row) => row.tonnage));
+  const curvePath = curve.map((row, i) => {
+    const x = curve.length <= 1 ? 0 : (i / (curve.length - 1)) * 260;
+    const y = 88 - (row.tonnage / curveMax) * 72;
+    return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+
   return (
-    <div className="app">
-      <header className="header">
-        <div className="brand">
-          <img src="/favicon.svg" alt="" />
-          <div>
-            <strong>{t(lang, "appName")}</strong>
-            <span>{t(lang, "tagline")}</span>
-          </div>
-        </div>
-        <select className="project-select" value={projectId} disabled={readOnly} onChange={(e) => void switchProject(e.target.value as ProjectId)}>
-          <option value="openpit">{t(lang, "projectOpenPit")}</option>
-          <option value="underground">{t(lang, "projectUg")}</option>
-          <option value="exploration">{t(lang, "projectExpl")}</option>
-          <option value="custom">{t(lang, "customScene")}</option>
-        </select>
-        <select value={epsg} onChange={(e) => setEpsg(Number(e.target.value))} title={t(lang, "crs")}>
-          {CRS.map((item) => <option key={item.epsg} value={item.epsg}>{item.label}</option>)}
-        </select>
-        <div className="header-spacer" />
-        <button className="btn" onClick={() => setUnits(units === "metric" ? "imperial" : "metric")}>
-          {units === "metric" ? t(lang, "unitsMetric") : t(lang, "unitsImperial")}
-        </button>
-        {!readOnly && <button className="btn" onClick={() => setImportOpen(true)}>{t(lang, "upload")}</button>}
-        <button className="btn" onClick={() => setApiOpen(true)}>{t(lang, "enterprise")}</button>
-        <button className="btn" onClick={() => setAiOpen(true)}>{t(lang, "ai")}</button>
-        <button className="btn" onClick={() => setHelpOpen(true)}>?</button>
-        <button className="btn primary" onClick={() => setShareOpen(true)}>{t(lang, "share")}</button>
-        <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Language">
-          {LANGS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </header>
-
-      <div className="modebar">
-        {(["local", "globe", "pointcloud", "scientific", "compare"] as ViewMode[]).map((mode) => (
-          <button key={mode} className={`tool-btn ${viewMode === mode ? "active" : ""}`} onClick={() => setViewMode(mode)}>
-            {mode === "local" ? t(lang, "local3d") : mode === "globe" ? t(lang, "globe") : mode === "pointcloud" ? t(lang, "pointcloud") : mode === "scientific" ? t(lang, "scientific") : t(lang, "compare")}
+    <div className="flex h-screen w-screen overflow-hidden bg-[#090d16] text-slate-100">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-white/8 bg-[#0f1623] px-3">
+          <img src="/favicon.svg" alt="" className="h-6 w-6 shrink-0" />
+          <strong className="shrink-0 text-sm">MineView</strong>
+          <Select
+            value={projectId}
+            disabled={readOnly}
+            onValueChange={(value) => void switchProject(value as ProjectId)}
+            options={[
+              { value: "openpit", label: t(lang, "projectOpenPit") },
+              { value: "underground", label: t(lang, "projectUg") },
+              { value: "exploration", label: t(lang, "projectExpl") },
+              { value: "custom", label: t(lang, "customScene") },
+            ]}
+            className="max-w-[180px]"
+          />
+          <button className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-cyan-200" onClick={() => setCrsOpen((v) => !v)}>
+            EPSG:{epsg} · {units === "metric" ? "m/t" : "ft/st"}
           </button>
-        ))}
-      </div>
+          <div className="mx-auto flex items-center rounded-lg border border-white/10 bg-black/20 p-0.5">
+            {([
+              ["local", Box, "3D"],
+              ["globe", Globe2, "Globe"],
+              ["pointcloud", Cloud, "Cloud"],
+              ["scientific", Scan, "VTK"],
+              ["compare", Columns2, "Compare"],
+            ] as const).map(([mode, Icon, label]) => (
+              <button
+                key={mode}
+                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] ${viewMode === mode ? "bg-amber-500/20 text-amber-200" : "text-slate-300 hover:bg-white/5"}`}
+                onClick={() => setViewMode(mode)}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+          {!readOnly && <Button onClick={() => setImportOpen(true)}><Upload className="h-3.5 w-3.5" />{t(lang, "upload")}</Button>}
+          <Button onClick={() => setAiOpen(true)}><Sparkles className="h-3.5 w-3.5" />AI</Button>
+          <Button onClick={() => setApiOpen(true)}>API</Button>
+          <Button variant="primary" onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
+          <Select
+            value={lang}
+            onValueChange={(value) => setLang(value as Lang)}
+            options={LANGS.map((item) => ({ value: item.id, label: item.id.toUpperCase() }))}
+            className="w-[72px] max-w-[72px]"
+          />
+          <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
+        </header>
 
-      <div className="workspace">
-        <aside className={`side ${leftOpen ? "" : "collapsed"}`}>
-          <div className="side-head">
-            <span className="side-title">{t(lang, "layers")}</span>
-            <button className="icon-btn" onClick={() => setLeftOpen((v) => !v)}>{leftOpen ? "⟨" : "⟩"}</button>
+        {crsOpen && (
+          <div className="flex items-center gap-2 border-b border-white/8 bg-[#121a2b] px-3 py-2">
+            <Select value={String(epsg)} onValueChange={(value) => setEpsg(Number(value))} options={CRS.map((item) => ({ value: String(item.epsg), label: item.label }))} />
+            <Button onClick={() => setUnits(units === "metric" ? "imperial" : "metric")}>{units === "metric" ? t(lang, "unitsMetric") : t(lang, "unitsImperial")}</Button>
           </div>
-          <div className="tabs">
-            {["layers", "gis", "holes", "time"].map((tab) => (
-              <button key={tab} className={leftTab === tab ? "active" : ""} onClick={() => setLeftTab(tab)}>
-                {tab === "layers" ? t(lang, "layers") : tab === "gis" ? t(lang, "gis") : tab === "holes" ? t(lang, "drilling") : t(lang, "timeline")}
-              </button>
-            ))}
-          </div>
-          <div className="side-body">
-            {leftTab === "layers" && layers.map((layer) => (
-              <div className="layer-item" key={layer.id}>
-                <div className="layer-row">
-                  <h4>{layerName(lang, layer.nameMn, layer.nameEn)}</h4>
-                  <input type="checkbox" checked={layer.visible} onChange={(e) => viewer()?.setLayerVisible(layer.id, e.target.checked)} />
+        )}
+
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <aside className={`flex shrink-0 flex-col border-r border-white/8 bg-[#0f1623] ${leftOpen ? "w-[272px]" : "w-10"}`}>
+            <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-slate-400">
+              {leftOpen && <span>{t(lang, "layers")}</span>}
+              <button onClick={() => setLeftOpen((v) => !v)}>{leftOpen ? "⟨" : "⟩"}</button>
+            </div>
+            {leftOpen && (
+              <>
+                <div className="flex gap-1 px-2 pb-2">
+                  {["layers", "gis", "holes", "time"].map((tab) => (
+                    <button key={tab} className={`rounded px-1.5 py-1 text-[11px] ${leftTab === tab ? "bg-white/10 text-white" : "text-slate-400"}`} onClick={() => setLeftTab(tab)}>
+                      {tab === "layers" ? t(lang, "layers") : tab === "gis" ? "GIS" : tab === "holes" ? t(lang, "drilling") : t(lang, "timeline")}
+                    </button>
+                  ))}
                 </div>
-                <input type="range" min={0.05} max={1} step={0.01} value={layer.opacity} onChange={(e) => viewer()?.setLayerOpacity(layer.id, Number(e.target.value))} />
-                <button className="btn" onClick={() => viewer()?.zoomToLayer(layer.id)}>{t(lang, "zoomLayer")}</button>
-              </div>
-            ))}
-            {leftTab === "gis" && (gis?.features ?? []).map((feature) => (
-              <div className="layer-item" key={feature.properties.id}>{lang === "mn" ? feature.properties.nameMn : feature.properties.name}</div>
-            ))}
-            {leftTab === "holes" && holes.map((hole) => (
-              <button key={String(hole.id)} className="layer-item" onClick={() => setSelectedHole(hole)}>
-                {String(hole.id)} · {fmt(Number(hole.depth), 0)} {lengthLabel}
-              </button>
-            ))}
-            {leftTab === "time" && (
-              <div className="section">
-                <div className="row">
-                  <button className="btn" onClick={() => setPlaying((v) => !v)}>{playing ? t(lang, "pause") : t(lang, "play")}</button>
-                  <span className="mono">{STAGES[stageIdx]}</span>
-                </div>
-                <input type="range" min={0} max={4} value={stageIdx} onChange={(e) => {
-                  const idx = Number(e.target.value);
-                  setStageIdx(idx);
-                  viewer()?.setTimelineStage(STAGES[idx]);
-                }} />
-              </div>
-            )}
-            {leftTab === "layers" && (
-              <div className="section">
-                <h3>{t(lang, "annotations")}</h3>
-                {annotations.map((pin) => (
-                  <div className="pin-item" key={pin.id}>
-                    <div className="layer-row">
-                      <strong>{pin.title}</strong>
-                      <button className="btn" onClick={() => viewer()?.flyToAnnotation(pin.id)}>→</button>
+                <div className="min-h-0 flex-1 space-y-2 overflow-auto px-2 pb-3">
+                  {leftTab === "layers" && layers.map((layer) => (
+                    <div key={layer.id} className="rounded-lg border border-white/8 bg-[#161f30] p-2">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="truncate text-xs">{layerName(lang, layer.nameMn, layer.nameEn)}</span>
+                        <Switch checked={layer.visible} onCheckedChange={(checked) => viewer()?.setLayerVisible(layer.id, checked)} />
+                      </div>
+                      <Slider min={0.05} max={1} step={0.01} value={layer.opacity} onValueChange={(value) => viewer()?.setLayerOpacity(layer.id, value)} />
+                      <Button className="mt-2" size="sm" onClick={() => viewer()?.zoomToLayer(layer.id)}>{t(lang, "zoomLayer")}</Button>
                     </div>
-                    <div className="muted">{pin.author} · {pin.status ?? "open"}</div>
-                    <div className="muted">{pin.comment}</div>
-                    {(pin.replies ?? []).map((reply) => <div key={reply.id} className="muted">↳ {reply.author}: {reply.text}</div>)}
-                    {canComment && (
-                      <button className="btn" onClick={() => {
-                        const text = prompt("Reply") || "";
-                        if (!text) return;
-                        const next = annotations.map((item) => item.id === pin.id ? { ...item, replies: [...(item.replies ?? []), { id: crypto.randomUUID(), author, text, createdAt: new Date().toISOString() }] } : item);
-                        setAnnotations(next);
-                        viewer()?.setAnnotations(next);
-                      }}>Reply</button>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                  {leftTab === "gis" && (gis?.features ?? []).map((feature) => (
+                    <div key={feature.properties.id} className="rounded-lg border border-white/8 bg-[#161f30] px-2 py-2 text-xs">
+                      {lang === "mn" ? feature.properties.nameMn : feature.properties.name}
+                    </div>
+                  ))}
+                  {leftTab === "holes" && holes.map((hole) => (
+                    <button key={String(hole.id)} className="w-full rounded-lg border border-white/8 bg-[#161f30] px-2 py-2 text-left text-xs" onClick={() => setSelectedHole(hole)}>
+                      {String(hole.id)} · {fmt(Number(hole.depth), 0)} {lengthLabel}
+                    </button>
+                  ))}
+                  {leftTab === "time" && (
+                    <div className="rounded-lg border border-white/8 bg-[#161f30] p-2">
+                      <div className="mb-2 flex items-center justify-between">
+                        <Button size="sm" onClick={() => setPlaying((v) => !v)}>{playing ? t(lang, "pause") : t(lang, "play")}</Button>
+                        <span className="tabular text-xs">{STAGES[stageIdx]}</span>
+                      </div>
+                      <Slider min={0} max={4} step={1} value={stageIdx} onValueChange={(value) => { setStageIdx(value); viewer()?.setTimelineStage(STAGES[value]); }} />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </aside>
+
+          <div
+            className="relative min-w-0 flex-1 bg-[#090d16]"
+            onDragOver={(e) => { e.preventDefault(); if (!readOnly) setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) void ingestFiles(e.dataTransfer.files); }}
+          >
+            <canvas ref={canvasRef} className="viewport-canvas" style={{ display: viewMode === "local" || viewMode === "compare" ? "block" : "none" }} />
+            <Suspense fallback={<div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs">{t(lang, "loading")}</div>}>
+              {viewMode === "globe" && <CesiumView epsgLon={crs.lon} epsgLat={crs.lat} />}
+              {viewMode === "scientific" && <VtkView gradeField={gradeField} />}
+              {viewMode === "pointcloud" && <PointCloudView colorMode={pcColor} budget={budget} onStats={(raw, compressed) => viewer()?.setStreamStats(raw, compressed)} />}
+            </Suspense>
+            {shareId && <div className="absolute left-3 top-3 z-10 rounded-full border border-emerald-400/40 bg-emerald-950/80 px-2 py-1 text-[11px] text-emerald-200">{t(lang, "viewerMode")}</div>}
+            <div className="absolute right-3 top-3 z-10 flex items-start gap-2">
+              <div className="grid h-12 w-12 place-items-center rounded-full border border-white/10 bg-slate-950/70">
+                <Compass className="h-5 w-5 text-rose-300" />
+              </div>
+              {hudOpen && perf && (
+                <button className="rounded-full border border-white/10 bg-slate-950/75 px-2 py-1 text-[10px] text-slate-300" onClick={() => setHudOpen(false)}>
+                  FPS {perf.fps.toFixed(0)} · BVH {perf.bvhEnabled ? "on" : "off"} · {perf.raycastMs.toFixed(1)}ms
+                </button>
+              )}
+              {!hudOpen && <button className="rounded-full border border-white/10 bg-slate-950/75 px-2 py-1 text-[10px]" onClick={() => setHudOpen(true)}>HUD</button>}
+            </div>
+            <div className="absolute bottom-3 left-3 z-10 rounded-md border border-white/10 bg-slate-950/75 px-2 py-1 text-[11px] tabular">
+              {hover ? `${fmt(convertLength(hover.easting, units))}  ${fmt(convertLength(hover.northing, units))}  ${fmt(convertLength(hover.elevation, units))} ${lengthLabel}` : t(lang, "hoverEmpty")}
+            </div>
+            {(viewMode === "local" || viewMode === "compare") && (
+              <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-white/10 bg-slate-950/80 p-1 shadow-2xl backdrop-blur-md">
+                <Button variant={tool === "orbit" ? "active" : "ghost"} size="icon" title={t(lang, "orbit")} onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><Orbit className="h-4 w-4" /></Button>
+                <Button variant="ghost" size="icon" title="Select" onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><MousePointer2 className="h-4 w-4" /></Button>
+                {!readOnly && <Button variant={tool === "measure" ? "active" : "ghost"} size="icon" title={t(lang, "measurement")} onClick={() => { setTool("measure"); viewer()?.setTool("measure"); }}><Ruler className="h-4 w-4" /></Button>}
+                <Button variant={sectionOn ? "active" : "ghost"} size="icon" title={t(lang, "clipping")} onClick={() => { setSectionOn(true); setRightTab("section"); viewer()?.setArbitrarySection(azimuth, dip, clipping.x || bounds?.min.x || 0, true); }}><Crosshair className="h-4 w-4" /></Button>
+                {!readOnly && <Button variant={tool === "annotate" ? "active" : "ghost"} size="icon" title={t(lang, "annotations")} onClick={() => { setTool("annotate"); viewer()?.setTool("annotate"); }}><Pin className="h-4 w-4" /></Button>}
+                <div className="relative">
+                  <Button variant="ghost" size="sm" onClick={() => setShadeOpen((v) => !v)}><Layers className="h-3.5 w-3.5" />Shade</Button>
+                  {shadeOpen && (
+                    <div className="absolute bottom-10 left-0 w-36 rounded-lg border border-white/10 bg-[#121a2b] p-1 shadow-xl">
+                      {(["solid", "wireframe", "xray", "elevation", "grade"] as DisplayMode[]).map((mode) => (
+                        <button key={mode} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-white/10" onClick={() => { setDisplayMode(mode); viewer()?.setDisplayMode(mode); setShadeOpen(false); }}>{mode}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="relative">
+                  <Button variant="ghost" size="sm" onClick={() => setCameraOpen((v) => !v)}><Map className="h-3.5 w-3.5" />Camera</Button>
+                  {cameraOpen && (
+                    <div className="absolute bottom-10 right-0 w-28 rounded-lg border border-white/10 bg-[#121a2b] p-1 shadow-xl">
+                      {(["plan", "north", "east", "iso", "reset"] as const).map((preset) => (
+                        <button key={preset} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-white/10" onClick={() => { viewer()?.cameraPreset(preset); setCameraOpen(false); }}>{preset}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
+            {viewMode === "compare" && (
+              <div className="absolute left-3 top-12 z-10 flex gap-2 rounded-lg border border-white/10 bg-slate-950/80 p-2">
+                <Select value={compareLeft} onValueChange={setCompareLeft} options={STAGES.map((s) => ({ value: s, label: s }))} />
+                <Select value={compareRight} onValueChange={setCompareRight} options={STAGES.map((s) => ({ value: s, label: s }))} />
+                <Button size="sm" onClick={async () => {
+                  const diff = await fetch(`/api/v1/compare?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`).then((r) => r.json());
+                  setCompare(diff);
+                  viewer()?.setTimelineStage(compareRight);
+                }}>{t(lang, "compare")}</Button>
+                {compare && <span className="tabular text-xs">Δ {fmt(convertMass(Number(compare.deltaTonnage || 0), units), 0)} {massLabel}</span>}
+              </div>
+            )}
+            {dragOver && <div className="absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-amber-400 bg-black/50">{t(lang, "dropFiles")}</div>}
           </div>
-        </aside>
 
-        <div
-          className="viewport-wrap"
-          onDragOver={(e) => { e.preventDefault(); if (!readOnly) setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) void ingestFiles(e.dataTransfer.files); }}
-        >
-          <canvas ref={canvasRef} style={{ display: viewMode === "local" || viewMode === "compare" ? "block" : "none" }} />
-          <Suspense fallback={<div className="measure-card">{t(lang, "loading")}</div>}>
-            {viewMode === "globe" && <CesiumView epsgLon={crs.lon} epsgLat={crs.lat} />}
-            {viewMode === "scientific" && <VtkView gradeField={gradeField} />}
-            {viewMode === "pointcloud" && <PointCloudView colorMode={pcColor} budget={budget} onStats={(raw, compressed) => viewer()?.setStreamStats(raw, compressed)} />}
-          </Suspense>
-          {viewMode === "compare" && (
-            <div className="compare-bar">
-              <select value={compareLeft} onChange={(e) => setCompareLeft(e.target.value)}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
-              <select value={compareRight} onChange={(e) => setCompareRight(e.target.value)}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
-              <button className="btn" onClick={async () => {
-                const diff = await fetch(`/api/v1/compare?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`).then((r) => r.json());
-                setCompare(diff);
-                viewer()?.setTimelineStage(compareRight);
-              }}>{t(lang, "compare")}</button>
-              {compare && <span className="mono">Δ {fmt(convertMass(Number(compare.deltaTonnage || 0), units), 0)} {massLabel}</span>}
+          <aside className={`flex shrink-0 flex-col border-l border-white/8 bg-[#0f1623] ${rightOpen ? "w-[304px]" : "w-10"}`}>
+            <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-slate-400">
+              <button onClick={() => setRightOpen((v) => !v)}>{rightOpen ? "⟩" : "⟨"}</button>
+              {rightOpen && <span>{t(lang, "inspector")}</span>}
             </div>
-          )}
-          {shareId && <div className="viewer-badge">{t(lang, "viewerMode")} · {shareRoleActive}</div>}
-          {(viewMode === "local" || viewMode === "compare") && <div className="toolbar">
-            <button className="tool-btn" onClick={() => viewer()?.cameraPreset("plan")}>{t(lang, "plan")}</button>
-            <button className="tool-btn" onClick={() => viewer()?.cameraPreset("north")}>{t(lang, "north")}</button>
-            <button className="tool-btn" onClick={() => viewer()?.cameraPreset("east")}>{t(lang, "east")}</button>
-            <button className="tool-btn" onClick={() => viewer()?.cameraPreset("iso")}>{t(lang, "isometric")}</button>
-            <button className="tool-btn" onClick={() => viewer()?.cameraPreset("reset")}>{t(lang, "reset")}</button>
-            {(["solid", "wireframe", "xray", "elevation", "grade"] as DisplayMode[]).map((mode) => (
-              <button key={mode} className={`tool-btn ${displayMode === mode ? "active" : ""}`} onClick={() => { setDisplayMode(mode); viewer()?.setDisplayMode(mode); }}>
-                {mode === "solid" ? t(lang, "solid") : mode === "wireframe" ? t(lang, "wireframe") : mode === "xray" ? t(lang, "xray") : mode === "elevation" ? t(lang, "colorElevation") : t(lang, "colorGrade")}
-              </button>
-            ))}
-            {!readOnly && (
+            {rightOpen && (
               <>
-                <button className={`tool-btn ${tool === "orbit" ? "active" : ""}`} onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}>{t(lang, "orbit")}</button>
-                <button className={`tool-btn ${tool === "measure" ? "active" : ""}`} onClick={() => { setTool("measure"); viewer()?.setTool("measure"); }}>{t(lang, "measurement")}</button>
-                <button className={`tool-btn ${tool === "annotate" ? "active" : ""}`} onClick={() => { setTool("annotate"); viewer()?.setTool("annotate"); }}>{t(lang, "annotations")}</button>
+                <div className="flex flex-wrap gap-1 px-2 pb-2">
+                  {["inspect", "grade", "section", "measure", "report"].map((tab) => (
+                    <button key={tab} className={`rounded px-1.5 py-1 text-[11px] ${rightTab === tab ? "bg-white/10 text-white" : "text-slate-400"}`} onClick={() => setRightTab(tab)}>
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+                <div className="min-h-0 flex-1 space-y-3 overflow-auto px-2 pb-3">
+                  {error && <div className="text-xs text-rose-300">{error}</div>}
+                  {rightTab === "inspect" && (
+                    <div className="rounded-lg border border-white/8 bg-[#161f30] p-2 text-xs">
+                      {status && <div className="mb-2 text-emerald-300">{status}</div>}
+                      {!ready && !error && <div className="mb-2 text-slate-400">{t(lang, "loading")}</div>}
+                      {selection ? selection.details.map((d) => <div key={d.label} className="flex justify-between gap-2"><span className="text-slate-400">{d.label}</span><span className="tabular">{d.value}</span></div>) : <span className="text-slate-400">{t(lang, "noSelection")}</span>}
+                      {selectedHole && <div className="mt-2 tabular">{String(selectedHole.id)} · {fmt(Number(selectedHole.depth), 1)} m</div>}
+                      {resources && <div className="mt-2 text-slate-400">viewport {resources.visibleBlocks}/{resources.blockCount}</div>}
+                    </div>
+                  )}
+                  {rightTab === "grade" && (
+                    <div className="space-y-2">
+                      <div className="flex gap-1">
+                        {(["cu", "au", "fe", "lithology"] as GradeField[]).map((field) => (
+                          <Button key={field} size="sm" variant={gradeField === field ? "active" : "default"} onClick={() => { setGradeField(field); viewer()?.setGradeField(field); void refreshReport(cutoff, field); }}>{field.toUpperCase()}</Button>
+                        ))}
+                      </div>
+                      <div className="text-[11px] text-slate-400">{t(lang, "cutoff")} {cutoff.toFixed(2)}</div>
+                      <Slider min={gradeField === "fe" ? 5 : 0.05} max={gradeField === "fe" ? 35 : gradeField === "au" ? 2.4 : 1.4} step={0.01} value={cutoff} disabled={readOnly} onValueChange={(value) => { setCutoff(value); viewer()?.setCutoff(value); void refreshReport(value, gradeField); }} />
+                      <Select value={lithology} onValueChange={(value) => { setLithology(value); viewer()?.setLithology(value); void refreshReport(); }} options={[{ value: "all", label: "all" }, { value: "ORE", label: "ORE" }, { value: "WST", label: "WST" }]} />
+                      {serverReport && (
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            ["Blocks", String(serverReport.blockCount ?? 0)],
+                            ["Tonnage", `${fmt(convertMass(Number(serverReport.tonnage || 0), units), 0)} ${massLabel}`],
+                            ["Cu", `${fmt(Number(serverReport.averageCu || 0), 3)}%`],
+                            ["Au", `${fmt(goldGrade(Number(serverReport.averageAu || 0), units).value, 3)}`],
+                          ].map(([label, value]) => (
+                            <div key={label} className="rounded-lg border border-white/8 bg-[#161f30] p-2">
+                              <div className="text-[10px] uppercase text-slate-400">{label}</div>
+                              <div className="tabular text-sm text-amber-200">{value}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {rightTab === "section" && (
+                    <div className="space-y-2 text-xs">
+                      {(["x", "y", "z"] as const).map((axis) => (
+                        <div key={axis} className="rounded-lg border border-white/8 bg-[#161f30] p-2">
+                          <div className="mb-2 flex items-center justify-between"><span>{axis.toUpperCase()}</span><Switch checked={clipping[`${axis}Enabled`]} disabled={readOnly} onCheckedChange={(checked) => { const next = { ...clipping, [`${axis}Enabled`]: checked }; setClipping(next); viewer()?.setClipping(next); }} /></div>
+                          <Slider min={clipRange[axis][0]} max={clipRange[axis][1]} step={0.5} value={clipping[axis]} disabled={!clipping[`${axis}Enabled`]} onValueChange={(value) => { const next = { ...clipping, [axis]: value }; setClipping(next); viewer()?.setClipping(next); }} />
+                        </div>
+                      ))}
+                      <div className="text-slate-400">Azimuth {azimuth}°</div>
+                      <Slider min={0} max={360} step={1} value={azimuth} onValueChange={setAzimuth} />
+                      <div className="text-slate-400">Dip {dip}°</div>
+                      <Slider min={-90} max={90} step={1} value={dip} onValueChange={setDip} />
+                      <div className="flex items-center justify-between"><span>Arbitrary section</span><Switch checked={sectionOn} onCheckedChange={(checked) => { setSectionOn(checked); viewer()?.setArbitrarySection(azimuth, dip, clipping.x, checked); }} /></div>
+                    </div>
+                  )}
+                  {rightTab === "measure" && (
+                    <div className="space-y-2">
+                      <div className="flex gap-1">
+                        {(["distance", "area", "volume"] as MeasureMode[]).map((mode) => (
+                          <Button key={mode} size="sm" variant={measureMode === mode ? "active" : "default"} onClick={() => { setMeasureMode(mode); viewer()?.setMeasureMode(mode); setTool("measure"); viewer()?.setTool("measure"); }}>{t(lang, mode)}</Button>
+                        ))}
+                      </div>
+                      {measure && <div className="rounded-lg border border-white/8 bg-[#161f30] p-2 text-xs tabular">{measure.distance3d != null ? `${fmt(convertLength(measure.distance3d, units))} ${lengthLabel}` : `${fmt(measure.areaM2 ?? 0)} m²`}</div>}
+                    </div>
+                  )}
+                  {rightTab === "report" && serverReport && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          ["Volume", fmt(convertVolume(Number(serverReport.volume || 0), units), 0)],
+                          ["Tonnage", `${fmt(convertMass(Number(serverReport.tonnage || 0), units), 0)} ${massLabel}`],
+                          ["Cu metal", `${fmt(Number(serverReport.containedCuT || 0), 1)} t`],
+                          ["Fe", `${fmt(Number(serverReport.averageFe || 0), 2)}%`],
+                        ].map(([label, value]) => (
+                          <div key={label} className="rounded-lg border border-white/8 bg-[#161f30] p-2">
+                            <div className="text-[10px] uppercase text-slate-400">{label}</div>
+                            <div className="tabular text-sm">{value}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <svg viewBox="0 0 260 96" className="w-full rounded-lg border border-white/8 bg-[#161f30]">
+                        <path d={curvePath} fill="none" stroke="#f59e0b" strokeWidth="2" />
+                      </svg>
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={() => void exportReport("csv")}>{t(lang, "exportCsv")}</Button>
+                        <Button size="sm" onClick={() => void exportReport("json")}>{t(lang, "exportJson")}</Button>
+                      </div>
+                    </div>
+                  )}
+                  {viewMode === "pointcloud" && (
+                    <div className="space-y-2">
+                      <Select value={pcColor} onValueChange={(value) => setPcColor(value as typeof pcColor)} options={[{ value: "elevation", label: "elevation" }, { value: "rgb", label: "RGB" }, { value: "intensity", label: "intensity" }]} />
+                      <Slider min={1000} max={12000} step={500} value={budget} onValueChange={setBudget} />
+                    </div>
+                  )}
+                </div>
               </>
             )}
-          </div>}
-          <div className="gizmo"><svg viewBox="0 0 72 72" width="72" height="72"><circle cx="36" cy="36" r="28" fill="none" stroke="#334155" /><polygon points="36,10 42,36 36,32 30,36" fill="#f87171" /><text x="36" y="18" textAnchor="middle" fill="#fecaca" fontSize="10">N</text></svg></div>
-          <div className="readout mono">
-            {hover ? (
-              <>
-                <div>{t(lang, "easting")}: {fmt(convertLength(hover.easting, units))} {lengthLabel}</div>
-                <div>{t(lang, "northing")}: {fmt(convertLength(hover.northing, units))} {lengthLabel}</div>
-                <div>{t(lang, "elevation")}: {fmt(convertLength(hover.elevation, units))} {lengthLabel}</div>
-              </>
-            ) : <div className="muted">{t(lang, "hoverEmpty")}</div>}
-          </div>
-          {perf && (
-            <div className="perf-hud mono">
-              FPS {perf.fps.toFixed(0)} · LOD {perf.lod} · vis {perf.visibleNodes} · cull {perf.culledNodes} · inst {perf.instances}
-              <br />Arrow {perf.compressedBytes} / {perf.rawBytes} B
-            </div>
-          )}
-          {dragOver && <div className="drop-overlay"><div className="drop-card"><h2>{t(lang, "dropFiles")}</h2></div></div>}
-          {!ready && !error && !needPasscode && <div className="measure-card">{t(lang, "loading")}</div>}
+          </aside>
         </div>
-
-        <aside className={`side right ${rightOpen ? "" : "collapsed"}`}>
-          <div className="side-head">
-            <button className="icon-btn" onClick={() => setRightOpen((v) => !v)}>{rightOpen ? "⟩" : "⟨"}</button>
-            <span className="side-title">{t(lang, "inspector")}</span>
-          </div>
-          <div className="tabs">
-            {["inspect", "grade", "section", "measure", "report"].map((tab) => (
-              <button key={tab} className={rightTab === tab ? "active" : ""} onClick={() => setRightTab(tab)}>
-                {tab === "inspect" ? t(lang, "inspector") : tab === "grade" ? t(lang, "cutoff") : tab === "section" ? t(lang, "clipping") : tab === "measure" ? t(lang, "measurement") : t(lang, "report")}
-              </button>
-            ))}
-          </div>
-          <div className="side-body">
-            {status && <div className="status-line">{status}</div>}
-            {error && <div className="error">{error}</div>}
-            {rightTab === "inspect" && (
-              <div className="section">
-                {selection ? (
-                  <div className="stat">
-                    <strong>{selection.title}</strong>
-                    {selection.details.map((d) => <div className="row mono" key={d.label}><span className="muted">{d.label}</span><span>{d.value}</span></div>)}
-                  </div>
-                ) : <div className="muted">{t(lang, "noSelection")}</div>}
-                {selectedHole && (
-                  <div className="stat">
-                    <strong>{String(selectedHole.id)}</strong>
-                    <div className="mono">depth {fmt(Number(selectedHole.depth), 1)} · az {String(selectedHole.azimuth)} · dip {String(selectedHole.dip)}</div>
-                    <div className="muted">avg Cu {fmt(Number(selectedHole.avgCu), 3)}</div>
-                  </div>
-                )}
-              </div>
-            )}
-            {rightTab === "grade" && (
-              <div className="section">
-                <div className="row">
-                  {(["cu", "au", "fe", "lithology"] as GradeField[]).map((field) => (
-                    <button key={field} className={`btn ${gradeField === field ? "primary" : ""}`} onClick={() => { setGradeField(field); viewer()?.setGradeField(field); void refreshReport(cutoff, field); }}>{field.toUpperCase()}</button>
-                  ))}
-                </div>
-                <label className="field">{t(lang, "cutoff")}: {cutoff.toFixed(2)}</label>
-                <input type="range" min={gradeField === "fe" ? 5 : 0.05} max={gradeField === "fe" ? 35 : gradeField === "au" ? 2.4 : 1.4} step={0.01} value={cutoff} disabled={readOnly} onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setCutoff(v);
-                  viewer()?.setCutoff(v);
-                  void refreshReport(v, gradeField);
-                }} />
-                <label className="field">{t(lang, "lithology")}</label>
-                <select className="full" value={lithology} onChange={(e) => { setLithology(e.target.value); viewer()?.setLithology(e.target.value); void refreshReport(); }}>
-                  <option value="all">all</option>
-                  <option value="ORE">ORE</option>
-                  <option value="WST">WST</option>
-                </select>
-                {serverReport && (
-                  <div className="stat mono">
-                    <div>blocks {String(serverReport.blockCount)}</div>
-                    <div>{fmt(convertMass(Number(serverReport.tonnage || 0), units), 0)} {massLabel}</div>
-                    <div>Cu {fmt(Number(serverReport.averageCu || 0), 3)}% · Au {fmt(goldGrade(Number(serverReport.averageAu || 0), units).value, 3)} {goldGrade(0, units).unit} · Fe {fmt(Number(serverReport.averageFe || 0), 2)}%</div>
-                  </div>
-                )}
-                {resources && <div className="muted">viewport {resources.visibleBlocks}/{resources.blockCount}</div>}
-              </div>
-            )}
-            {rightTab === "section" && (
-              <div className="section">
-                {(["x", "y", "z"] as const).map((axis) => (
-                  <div key={axis}>
-                    <label className="field"><input type="checkbox" checked={clipping[`${axis}Enabled`]} disabled={readOnly} onChange={(e) => { const next = { ...clipping, [`${axis}Enabled`]: e.target.checked }; setClipping(next); viewer()?.setClipping(next); }} /> {axis.toUpperCase()}</label>
-                    <input type="range" min={clipRange[axis][0]} max={clipRange[axis][1]} value={clipping[axis]} disabled={!clipping[`${axis}Enabled`]} onChange={(e) => { const next = { ...clipping, [axis]: Number(e.target.value) }; setClipping(next); viewer()?.setClipping(next); }} />
-                  </div>
-                ))}
-                <label className="field">Azimuth {azimuth}°</label>
-                <input type="range" min={0} max={360} value={azimuth} onChange={(e) => setAzimuth(Number(e.target.value))} />
-                <label className="field">Dip {dip}°</label>
-                <input type="range" min={-90} max={90} value={dip} onChange={(e) => setDip(Number(e.target.value))} />
-                <label className="field"><input type="checkbox" checked={sectionOn} onChange={(e) => { setSectionOn(e.target.checked); viewer()?.setArbitrarySection(azimuth, dip, clipping.x, e.target.checked); }} /> arbitrary section</label>
-                <div className="section-preview mono">2D slice · az {azimuth}° · dip {dip}°</div>
-              </div>
-            )}
-            {rightTab === "measure" && (
-              <div className="section">
-                <div className="row">
-                  {(["distance", "area", "volume"] as MeasureMode[]).map((mode) => (
-                    <button key={mode} className={`btn ${measureMode === mode ? "primary" : ""}`} onClick={() => { setMeasureMode(mode); viewer()?.setMeasureMode(mode); setTool("measure"); viewer()?.setTool("measure"); }}>{t(lang, mode)}</button>
-                  ))}
-                </div>
-                {measure && (
-                  <div className="stat mono">
-                    {measure.distance3d != null && <div>{fmt(convertLength(measure.distance3d, units))} {lengthLabel}</div>}
-                    {measure.areaM2 != null && <div>{fmt(convertArea(measure.areaM2, units))} {units === "imperial" ? "ft²" : "m²"}</div>}
-                    {measure.volumeM3 != null && <div>{fmt(convertVolume(measure.volumeM3, units))} {units === "imperial" ? "ft³" : "m³"}</div>}
-                    {measure.tonnage != null && <div>{fmt(convertMass(measure.tonnage, units), 0)} {massLabel}</div>}
-                  </div>
-                )}
-              </div>
-            )}
-            {rightTab === "report" && serverReport && (
-              <div className="section">
-                <div className="stat mono">
-                  <div>volume {fmt(convertVolume(Number(serverReport.volume || 0), units), 0)}</div>
-                  <div>tonnage {fmt(convertMass(Number(serverReport.tonnage || 0), units), 0)} {massLabel}</div>
-                  <div>contained Cu {fmt(Number(serverReport.containedCuT || 0), 1)} t</div>
-                </div>
-                <button className="btn" onClick={() => void exportReport("csv")}>{t(lang, "exportCsv")}</button>
-                <button className="btn" onClick={() => void exportReport("json")}>{t(lang, "exportJson")}</button>
-                <div className="curve">
-                  {Array.isArray(serverReport.gradeTonnage) && (serverReport.gradeTonnage as Array<{ cutoff: number; tonnage: number }>).map((row) => (
-                    <div key={row.cutoff} className="curve-row"><span>{row.cutoff.toFixed(2)}</span><span style={{ width: `${Math.min(100, row.tonnage / 2000)}%` }} /></div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {viewMode === "pointcloud" && (
-              <div className="section">
-                <h3>{t(lang, "drone")}</h3>
-                <select value={pcColor} onChange={(e) => setPcColor(e.target.value as typeof pcColor)}>
-                  <option value="elevation">elevation</option>
-                  <option value="rgb">RGB</option>
-                  <option value="intensity">intensity</option>
-                </select>
-                <input type="range" min={1000} max={12000} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
-              </div>
-            )}
-          </div>
-        </aside>
       </div>
 
-      <input ref={fileRef} className="hidden-input" type="file" multiple accept=".glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.str,.dtm,.json,.geojson,.omf" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
+      <input ref={fileRef} className="hidden" type="file" multiple accept=".glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.str,.dtm,.json,.geojson,.omf,.las,.laz" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
 
-      {needPasscode && (
-        <div className="modal-backdrop"><div className="modal">
-          <h2>{t(lang, "passcode")}</h2>
-          <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
-          <button className="btn primary" onClick={() => setNeedPasscode(false)}>{t(lang, "save")}</button>
-        </div></div>
-      )}
-
-      {pendingPin && (
-        <div className="modal-backdrop"><div className="modal">
-          <h2>{t(lang, "annotations")}</h2>
-          <input type="text" value={author} onChange={(e) => setAuthor(e.target.value)} />
-          <input type="text" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} />
-          <textarea rows={3} value={pinComment} onChange={(e) => setPinComment(e.target.value)} />
-          <div className="modal-actions">
-            <button className="btn" onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</button>
-            <button className="btn primary" onClick={() => {
-              const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || "Pin", comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] };
-              const next = [...annotations, pin];
-              setAnnotations(next);
-              viewer()?.setAnnotations(next);
-              setPendingPin(null);
-            }}>{t(lang, "save")}</button>
-          </div>
-        </div></div>
-      )}
-
-      {importOpen && (
-        <div className="modal-backdrop"><div className="modal wide">
-          <h2>{t(lang, "sourceSoftware")}</h2>
-          <div className="software-grid">
-            {SOFTWARE.map((item) => (
-              <div key={item.id} className="software-card">
-                <strong>{item.name}</strong>
-                <div className="muted">{item.formats}</div>
-                <div className="sample-list">{item.samples.map((name) => <button key={name} onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</button>)}</div>
-              </div>
-            ))}
-          </div>
-          <div className="modal-actions">
-            <button className="btn" onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</button>
-            <button className="btn" onClick={() => setImportOpen(false)}>{t(lang, "close")}</button>
-          </div>
-        </div></div>
-      )}
-
-      {shareOpen && (
-        <div className="modal-backdrop"><div className="modal">
-          <h2>{t(lang, "share")}</h2>
-          <label className="field">{t(lang, "expiry")}</label>
-          <select value={expires} onChange={(e) => setExpires(e.target.value)}>
-            <option value="24h">24h</option><option value="7d">7d</option><option value="30d">30d</option><option value="never">{t(lang, "never")}</option>
-          </select>
-          <label className="field">{t(lang, "role")}</label>
-          <select value={shareRole} onChange={(e) => setShareRole(e.target.value as ShareRole)}>
-            <option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option>
-          </select>
-          <label className="field">{t(lang, "passcode")}</label>
-          <input type="text" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
-          {!shareId && <button className="btn primary" onClick={() => void createShare()}>{t(lang, "createShare")}</button>}
-          {shareUrl && (
-            <>
-              <input type="text" readOnly value={shareUrl} />
-              <textarea readOnly rows={2} value={embed} />
-              <button className="btn" onClick={() => void navigator.clipboard.writeText(shareUrl)}>{t(lang, "copyLink")}</button>
-              <button className="btn" onClick={() => void navigator.clipboard.writeText(embed)}>{t(lang, "embed")}</button>
-            </>
-          )}
-          <div className="modal-actions">
-            <button className="btn" onClick={() => { const url = viewer()?.snapshot(); if (!url) return; const a = document.createElement("a"); a.href = url; a.download = "mineview.png"; a.click(); }}>{t(lang, "snapshot")}</button>
-            <button className="btn" onClick={() => setShareOpen(false)}>{t(lang, "close")}</button>
-          </div>
-        </div></div>
-      )}
-
-      {apiOpen && (
-        <div className="modal-backdrop"><div className="modal wide">
-          <h2>{t(lang, "enterprise")}</h2>
-          <button className="btn primary" onClick={async () => {
-            const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json());
-            setApiKey(data.key);
-            const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json());
-            setAudit(log.items ?? []);
-          }}>{t(lang, "generateKey")}</button>
-          {apiKey && <input readOnly value={apiKey} />}
-          <pre className="code">{`curl -H "Authorization: Bearer ${apiKey || "mv_..."}" http://127.0.0.1:8000/api/v1/projects`}</pre>
-          <pre className="code">{`import requests\nrequests.get("http://127.0.0.1:8000/api/v1/health")`}</pre>
-          <h3>{t(lang, "audit")}</h3>
-          <div className="audit-list">{audit.slice(0, 8).map((item) => <div key={String(item.id)} className="muted">{String(item.createdAt)} · {String(item.action)}</div>)}</div>
-          <button className="btn" onClick={() => setApiOpen(false)}>{t(lang, "close")}</button>
-        </div></div>
-      )}
-
-      {aiOpen && (
-        <div className="drawer">
-          <h2>{t(lang, "ai")}</h2>
-          <textarea rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} />
-          <button className="btn primary" onClick={() => void askAi()}>{t(lang, "send")}</button>
-          {aiLog.map((line, i) => <p key={i}>{line}</p>)}
-          <button className="btn" onClick={() => setAiOpen(false)}>{t(lang, "close")}</button>
+      {cmdOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-start bg-black/50 pt-24" onClick={() => setCmdOpen(false)}>
+          <Command className="mx-auto w-[min(520px,calc(100%-24px))] overflow-hidden rounded-xl border border-white/10 bg-[#121a2b] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <Command.Input placeholder="Search scenes, tools, languages…" className="h-11 w-full border-b border-white/10 bg-transparent px-3 text-sm outline-none" />
+            <Command.List className="max-h-72 overflow-auto p-2 text-sm">
+              <Command.Item onSelect={() => { void switchProject("openpit"); setCmdOpen(false); }}>Open pit</Command.Item>
+              <Command.Item onSelect={() => { void switchProject("underground"); setCmdOpen(false); }}>Underground</Command.Item>
+              <Command.Item onSelect={() => { setViewMode("globe"); setCmdOpen(false); }}>Globe</Command.Item>
+              <Command.Item onSelect={() => { setViewMode("pointcloud"); setCmdOpen(false); }}>Point cloud</Command.Item>
+              <Command.Item onSelect={() => { setViewMode("scientific"); setCmdOpen(false); }}>VTK</Command.Item>
+              <Command.Item onSelect={() => { setImportOpen(true); setCmdOpen(false); }}>Import</Command.Item>
+              <Command.Item onSelect={() => { setShareOpen(true); setCmdOpen(false); }}>Share</Command.Item>
+              <Command.Item onSelect={() => { setAiOpen(true); setCmdOpen(false); }}>AI assistant</Command.Item>
+              {LANGS.map((item) => <Command.Item key={item.id} onSelect={() => { setLang(item.id); setCmdOpen(false); }}>{item.label}</Command.Item>)}
+            </Command.List>
+          </Command>
         </div>
       )}
 
-      {helpOpen && (
-        <div className="modal-backdrop"><div className="modal">
-          <h2>{t(lang, "shortcuts")}</h2>
-          <p>R — reset · M — measure · C — section · A — annotate · ? — help</p>
-          <button className="btn" onClick={() => setHelpOpen(false)}>{t(lang, "close")}</button>
-        </div></div>
+      {(shareOpen || importOpen || apiOpen || helpOpen || aiOpen || pendingPin || needPasscode) && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/55 p-4">
+          <div className="max-h-[80vh] w-[min(520px,100%)] overflow-auto rounded-xl border border-white/10 bg-[#0f1623] p-4 shadow-2xl">
+            {needPasscode && (<><h2 className="mb-2 text-sm">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => setNeedPasscode(false)}>{t(lang, "save")}</Button></>)}
+            {pendingPin && (<><h2 className="mb-2 text-sm">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || "Pin", comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
+            {importOpen && (<><h2 className="mb-2 text-sm">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-2">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-white/8 bg-[#161f30] p-2 text-xs"><strong>{item.name}</strong><div className="text-slate-400">{item.formats}</div><div className="mt-1 flex flex-wrap gap-1">{item.samples.map((name) => <Button key={name} size="sm" onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</Button>)}</div></div>)}</div><div className="mt-3 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
+            {shareOpen && (<><h2 className="mb-2 text-sm">{t(lang, "share")}</h2><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "viewer", label: "Viewer" }, { value: "commenter", label: "Commenter" }, { value: "editor", label: "Editor" }]} /><input className="mt-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
+            {apiOpen && (<><h2 className="mb-2 text-sm">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-slate-400">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><Button className="mt-2" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
+            {aiOpen && (<><h2 className="mb-2 text-sm">{t(lang, "ai")}</h2><textarea className="mb-2 w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}<Button className="mt-2" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}
+            {helpOpen && (<><h2 className="mb-2 text-sm">{t(lang, "shortcuts")}</h2><p className="text-xs">R reset · M measure · C section · A annotate · ⌘K palette</p><Button className="mt-2" onClick={() => setHelpOpen(false)}>{t(lang, "close")}</Button></>)}
+          </div>
+        </div>
       )}
     </div>
   );
 }
+

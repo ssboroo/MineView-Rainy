@@ -85,6 +85,29 @@ def test_ai_query_offline_parser():
     assert body["data"]["tonnage"] >= 0
 
 
+def test_parquet_and_spatial_query():
+    exported = client.get("/api/v1/datasets/openpit-blocks/export?format=parquet")
+    assert exported.status_code == 200
+    assert exported.content[:4] == b"PAR1"
+    inside = client.post(
+        "/api/v1/datasets/openpit-blocks/query",
+        json={"cutoff": 0.0, "polygon": [[451800, 5311800], [452200, 5311800], [452200, 5312200], [451800, 5312200]]},
+    )
+    assert inside.status_code == 200
+    assert inside.json()["blockCount"] >= 0
+
+
+def test_dxf_import_endpoint():
+    from pathlib import Path
+    sample = Path(__file__).resolve().parents[2].joinpath("frontend/public/samples/strings.dxf").open("rb")
+    try:
+        res = client.post("/api/v1/import/dxf", files={"file": ("strings.dxf", sample, "application/dxf")})
+    finally:
+        sample.close()
+    assert res.status_code == 200
+    assert res.json()["layerCount"] >= 1
+
+
 def test_gis_timeline_compare_audit():
     assert client.get("/api/v1/gis").json()["features"]
     assert len(client.get("/api/v1/timeline").json()["items"]) == 5

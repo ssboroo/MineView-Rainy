@@ -57,6 +57,7 @@ import { applyBlockCutoff, createOpenPitScene, recolorBlocks, type BlockRecord }
 import { createUndergroundScene } from "./projects/underground";
 import { createExplorationScene } from "./projects/exploration";
 import { loadUserFile } from "./loaders/files";
+import { accelerateObject, installBvh } from "./bvh";
 
 export interface ViewerEvents {
   onHover?: (info: HoverReadout | null) => void;
@@ -78,6 +79,9 @@ export interface PerfStats {
   rawBytes: number;
   compressedBytes: number;
   instances: number;
+  bvhMeshes: number;
+  raycastMs: number;
+  bvhEnabled: boolean;
 }
 
 interface LayerRecord extends LayerState {
@@ -147,6 +151,8 @@ export class MineViewer {
   private visibleNodes = 0;
   private culledNodes = 0;
   private currentLod = "full";
+  private bvhMeshes = 0;
+  private raycastMs = 0;
   private measurePts: Vector3[] = [];
   private annotations: Annotation[] = [];
   private anim = 0;
@@ -156,6 +162,7 @@ export class MineViewer {
   private readOnly = false;
 
   constructor(canvas: HTMLCanvasElement, events: ViewerEvents = {}) {
+    installBvh();
     this.canvas = canvas;
     this.events = events;
     this.renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -256,6 +263,7 @@ export class MineViewer {
     this.fitCamera("iso");
     this.applyDisplayMode();
     this.applyClipping();
+    this.bvhMeshes = accelerateObject(this.root);
     this.emitLayers();
     this.events.onBounds?.(this.bounds);
   }
@@ -285,6 +293,7 @@ export class MineViewer {
     this.fitCamera("iso");
     this.applyDisplayMode();
     this.applyClipping();
+    this.bvhMeshes = accelerateObject(this.root);
     this.emitLayers();
     this.events.onBounds?.(this.bounds);
   }
@@ -545,6 +554,9 @@ export class MineViewer {
         rawBytes: this.rawBytes,
         compressedBytes: this.compressedBytes,
         instances: this.blocks.length,
+        bvhMeshes: this.bvhMeshes,
+        raycastMs: this.raycastMs,
+        bvhEnabled: true,
       });
     }
   };
@@ -595,9 +607,11 @@ export class MineViewer {
   };
 
   private pick(ev: PointerEvent): { point: Vector3; object: Object3D; instanceId?: number } | null {
+    const started = performance.now();
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.firstHitOnly = true;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const targets: Object3D[] = [];
     this.root.traverse((o) => {
@@ -607,6 +621,7 @@ export class MineViewer {
     });
     const hits = this.raycaster.intersectObjects(targets, false);
     const hit = hits.find((h) => h.object.visible);
+    this.raycastMs = performance.now() - started;
     if (!hit) return null;
     return { point: hit.point.clone(), object: hit.object, instanceId: hit.instanceId };
   }
