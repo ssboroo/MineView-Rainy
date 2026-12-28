@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --color-obsidian: #090d16;
+  --color-panel: #0f1623;
+  --color-card: #161f30;
+  --color-gold: #f59e0b;
+}
+
+:root,
+[data-theme="dark"] {
+  --bg: #090d16;
+  --panel: #0f1623;
+  --card: #161f30;
+  --text: #e8eef7;
+  --muted: #94a3b8;
+  --line: rgba(255, 255, 255, 0.08);
+  --header: #0f1623;
+  --status: #0b101b;
+  --input: rgba(0, 0, 0, 0.28);
+  --hover: rgba(255, 255, 255, 0.08);
+  --dock: rgba(2, 6, 23, 0.82);
+  --viewport: #0b1120;
+}
+
+[data-theme="light"] {
+  --bg: #e8eef4;
+  --panel: #f7f9fc;
+  --card: #ffffff;
+  --text: #0f172a;
+  --muted: #475569;
+  --line: rgba(15, 23, 42, 0.12);
+  --header: #ffffff;
+  --status: #eef3f8;
+  --input: #ffffff;
+  --hover: rgba(15, 23, 42, 0.06);
+  --dock: rgba(255, 255, 255, 0.9);
+  --viewport: #d9e3ee;
+}
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+.tabular { font-variant-numeric: tabular-nums; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+.engine-view, .viewport-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}

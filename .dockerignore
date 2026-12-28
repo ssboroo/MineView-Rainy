@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/.git
+**/__pycache__
+**/.pytest_cache
+backend/data
+*.duckdb
+*.sqlite

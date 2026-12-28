@@ -7,6 +7,7 @@ export default function VtkView({ gradeField }: { gradeField: string }) {
     let disposed = false;
     let cleanup = () => {};
     (async () => {
+      try {
       await import("@kitware/vtk.js/Rendering/Profiles/Volume");
       const vtkFullScreenRenderWindow = (await import("@kitware/vtk.js/Rendering/Misc/FullScreenRenderWindow")).default;
       const vtkImageData = (await import("@kitware/vtk.js/Common/DataModel/ImageData")).default;
@@ -17,7 +18,20 @@ export default function VtkView({ gradeField }: { gradeField: string }) {
       const vtkPiecewiseFunction = (await import("@kitware/vtk.js/Common/DataModel/PiecewiseFunction")).default;
       if (!ref.current || disposed) return;
       const full = vtkFullScreenRenderWindow.newInstance({ container: ref.current, background: [0.03, 0.06, 0.11] });
-      const volumeData = await fetch(`/api/v1/datasets/openpit-blocks/volume?gradeField=${gradeField === "lithology" ? "cu" : gradeField}`).then((r) => r.json());
+      const release = () => {
+        const interactor = full.getInteractor();
+        interactor?.unbindEvents?.();
+        interactor?.setEnabled?.(false);
+        full.delete();
+      };
+      cleanup = release;
+      const volumeRes = await fetch(`/api/v1/datasets/openpit-blocks/volume?gradeField=${gradeField === "lithology" ? "cu" : gradeField}`);
+      if (!volumeRes.ok) throw new Error("Volume dataset unavailable");
+      const volumeData = await volumeRes.json();
+      if (disposed) {
+        release();
+        return;
+      }
       const image = vtkImageData.newInstance();
       image.setDimensions([volumeData.size, volumeData.size, volumeData.size] as [number, number, number]);
       image.setSpacing([1, 1, 1] as [number, number, number]);
@@ -40,7 +54,10 @@ export default function VtkView({ gradeField }: { gradeField: string }) {
       full.getRenderer().addVolume(actor);
       full.getRenderer().resetCamera();
       full.getRenderWindow().render();
-      cleanup = () => full.delete();
+      } catch {
+        cleanup();
+        cleanup = () => {};
+      }
     })();
     return () => {
       disposed = true;

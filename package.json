@@ -1,6 +1,7 @@
 {
   "name": "mineview-cloud",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "version": "1.0.0",
   "description": "MineView Cloud — international 3D mining data viewer and sharing",
   "scripts": {

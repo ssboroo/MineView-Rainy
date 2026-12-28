@@ -20,6 +20,12 @@ class AnalyticsEngine:
         self.db_path = Path(os.environ.get("MINEVIEW_DUCKDB", str(data_dir / "analytics.duckdb")))
         self.con = duckdb.connect(str(self.db_path), config={"threads": 1})
         self.lock = threading.Lock()
+        self.spatial = False
+        try:
+            self.con.execute("INSTALL spatial; LOAD spatial;")
+            self.spatial = True
+        except Exception:
+            self.spatial = False
         self.octrees: dict[str, dict[str, OctreeNode]] = {}
         self._ensure_sample()
 
@@ -177,6 +183,9 @@ class AnalyticsEngine:
             clauses.append(f"z <= {float(zmax)}")
         if lithology and table != "points_openpit":
             clauses.append(f"lithology = '{lithology}'")
+        polygon = payload.get("polygon")
+        if polygon and table == "blocks_openpit":
+            clauses.append(self._polygon_clause(polygon))
         where = " AND ".join(clauses)
         if table == "blocks_openpit":
             sql = f"""
@@ -437,6 +446,40 @@ class AnalyticsEngine:
             "deltaAvgCu": b["minedAvgCu"] - a["minedAvgCu"],
         }
 
+    def _polygon_clause(self, polygon: list) -> str:
+        ring = [(float(p[0]), float(p[1])) for p in polygon]
+        if len(ring) < 3:
+            return "1=1"
+        if ring[0] != ring[-1]:
+            ring.append(ring[0])
+        if self.spatial:
+            wkt = "POLYGON((" + ", ".join(f"{x} {y}" for x, y in ring) + "))"
+            return f"ST_Contains(ST_GeomFromText('{wkt}'), ST_Point(x, y))"
+        frame = self.con.execute("SELECT rid, x, y FROM blocks_openpit").df()
+        keep = [int(r.rid) for r in frame.itertuples(index=False) if _point_in_ring(float(r.x), float(r.y), ring)]
+        if not keep:
+            return "1=0"
+        return "rid IN (" + ",".join(str(i) for i in keep) + ")"
+
+    def export_parquet(self, dataset_id: str, payload: dict | None = None) -> bytes:
+        table = self.table_for(dataset_id)
+        with self.lock:
+            frame = self.con.execute(f"SELECT * FROM {table}").df()
+        if payload and payload.get("polygon") and table == "blocks_openpit":
+            ring = [(float(p[0]), float(p[1])) for p in payload["polygon"]]
+            if ring and ring[0] != ring[-1]:
+                ring.append(ring[0])
+            frame = frame[frame.apply(lambda row: _point_in_ring(float(row.x), float(row.y), ring), axis=1)]
+        sink = pa.BufferOutputStream()
+        arrow = pa.Table.from_pandas(frame, preserve_index=False)
+        metadata = dict(arrow.schema.metadata or {})
+        metadata[b"mineview.crs"] = b"EPSG:32648"
+        metadata[b"mineview.geoparquet"] = b"1"
+        arrow = arrow.replace_schema_metadata(metadata)
+        import pyarrow.parquet as pq
+        pq.write_table(arrow, sink)
+        return sink.getvalue().to_pybytes()
+
     def report(self, payload: dict) -> dict:
         query = self.query("openpit-blocks", payload)
         query["exportedAt"] = __import__("datetime").datetime.utcnow().isoformat() + "Z"
@@ -479,6 +522,18 @@ class AnalyticsEngine:
             else f"Above {cutoff:g} {field.upper()} cutoff: {result['tonnage']:.0f} t at average grade {result['averageGrade']:.3f}."
         )
         return {"answer": answer, "data": result, "action": {"type": "setCutoff", "field": field, "cutoff": cutoff}, "engine": "duckdb"}
+
+
+def _point_in_ring(x: float, y: float, ring: list[tuple[float, float]]) -> bool:
+    inside = False
+    j = len(ring) - 1
+    for i, (xi, yi) in enumerate(ring):
+        xj, yj = ring[j]
+        intersects = ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi)
+        if intersects:
+            inside = not inside
+        j = i
+    return inside
 
 
 _engine: AnalyticsEngine | None = None

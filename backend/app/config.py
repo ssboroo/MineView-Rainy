@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     public_base_url: str = "http://127.0.0.1:8000"
     cors_origins: str = "*"
     bootstrap_api_key: str = ""
+    rate_limit_per_minute: int = 600
+    max_upload_bytes: int = 64 * 1024 * 1024
+    mineview_license_key: str = ""
+    mineview_license_secret: str = "mineview-license-dev"
+    serve_frontend: bool = True
 
 
 @lru_cache

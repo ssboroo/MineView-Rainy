@@ -5,7 +5,9 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CanvasTexture,
   DirectionalLight,
+  HemisphereLight,
   DoubleSide,
   Frustum,
   GridHelper,
@@ -27,7 +29,6 @@ import {
   SphereGeometry,
   Sprite,
   SpriteMaterial,
-  CanvasTexture,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -57,6 +58,7 @@ import { applyBlockCutoff, createOpenPitScene, recolorBlocks, type BlockRecord }
 import { createUndergroundScene } from "./projects/underground";
 import { createExplorationScene } from "./projects/exploration";
 import { loadUserFile } from "./loaders/files";
+import { accelerateObject, installBvh } from "./bvh";
 
 export interface ViewerEvents {
   onHover?: (info: HoverReadout | null) => void;
@@ -78,6 +80,9 @@ export interface PerfStats {
   rawBytes: number;
   compressedBytes: number;
   instances: number;
+  bvhMeshes: number;
+  raycastMs: number;
+  bvhEnabled: boolean;
 }
 
 interface LayerRecord extends LayerState {
@@ -147,6 +152,8 @@ export class MineViewer {
   private visibleNodes = 0;
   private culledNodes = 0;
   private currentLod = "full";
+  private bvhMeshes = 0;
+  private raycastMs = 0;
   private measurePts: Vector3[] = [];
   private annotations: Annotation[] = [];
   private anim = 0;
@@ -156,25 +163,30 @@ export class MineViewer {
   private readOnly = false;
 
   constructor(canvas: HTMLCanvasElement, events: ViewerEvents = {}) {
+    installBvh();
     this.canvas = canvas;
     this.events = events;
     this.renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
-    this.scene.background = new Color("#08101c");
+    this.scene.background = this.makeBackdrop("dark");
     this.camera = new PerspectiveCamera(50, 1, 0.5, 200000);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
-    this.scene.add(new AmbientLight(0xffffff, 0.55));
-    const sun = new DirectionalLight(0xfff4e0, 1.05);
-    sun.position.set(0.4, -0.7, 1);
+    this.scene.add(new HemisphereLight(0xdbeafe, 0x1e293b, 0.72));
+    this.scene.add(new AmbientLight(0xffffff, 0.22));
+    const sun = new DirectionalLight(0xfff4e0, 1.28);
+    sun.position.set(0.55, -0.85, 1.15);
     this.scene.add(sun);
-    const fill = new DirectionalLight(0x9ecbff, 0.35);
-    fill.position.set(-0.6, 0.4, 0.3);
+    const fill = new DirectionalLight(0x9ecbff, 0.42);
+    fill.position.set(-0.7, 0.45, 0.35);
     this.scene.add(fill);
+    const rim = new DirectionalLight(0xfde68a, 0.28);
+    rim.position.set(-0.2, 0.9, 0.55);
+    this.scene.add(rim);
     this.scene.add(this.root, this.overlay, this.gisGroup, this.compareGroup);
     this.bind();
     this.resize();
@@ -189,15 +201,74 @@ export class MineViewer {
     this.readOnly = value;
   }
 
+  setTheme(theme: "dark" | "light"): void {
+    const previous = this.scene.background;
+    this.scene.background = this.makeBackdrop(theme);
+    if (previous instanceof CanvasTexture) previous.dispose();
+  }
+
+  private makeBackdrop(theme: "dark" | "light"): CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const gradient = ctx.createRadialGradient(256, 170, 30, 256, 256, 380);
+      if (theme === "light") {
+        gradient.addColorStop(0, "#f4f7fb");
+        gradient.addColorStop(1, "#cfd9e6");
+      } else {
+        gradient.addColorStop(0, "#0b1120");
+        gradient.addColorStop(1, "#060911");
+      }
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 512, 512);
+    }
+    const texture = new CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    return texture;
+  }
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.anim);
+    this.disposeObject(this.root);
+    this.disposeObject(this.overlay);
+    this.disposeObject(this.gisGroup);
+    this.disposeObject(this.compareGroup);
+    if (this.scene.background instanceof CanvasTexture) this.scene.background.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     window.removeEventListener("resize", this.resize);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
   }
+
+  private disposeObject(root: Object3D): void {
+    root.traverse((obj) => {
+      const mesh = obj as Mesh;
+      const geometry = mesh.geometry;
+      if (geometry) {
+        geometry.disposeBoundsTree?.();
+        geometry.dispose();
+      }
+      const material = mesh.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material?.dispose();
+    });
+    root.clear();
+  }
+
+  private onContextLost = (event: Event): void => {
+    event.preventDefault();
+    cancelAnimationFrame(this.anim);
+  };
+
+  private onContextRestored = (): void => {
+    if (!this.disposed) this.loop();
+  };
 
   resize = (): void => {
     const parent = this.canvas.parentElement;
@@ -256,6 +327,7 @@ export class MineViewer {
     this.fitCamera("iso");
     this.applyDisplayMode();
     this.applyClipping();
+    this.bvhMeshes = accelerateObject(this.root);
     this.emitLayers();
     this.events.onBounds?.(this.bounds);
   }
@@ -285,6 +357,7 @@ export class MineViewer {
     this.fitCamera("iso");
     this.applyDisplayMode();
     this.applyClipping();
+    this.bvhMeshes = accelerateObject(this.root);
     this.emitLayers();
     this.events.onBounds?.(this.bounds);
   }
@@ -515,6 +588,8 @@ export class MineViewer {
     window.addEventListener("resize", this.resize);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
+    this.canvas.addEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.addEventListener("webglcontextrestored", this.onContextRestored);
   }
 
   private loop = (): void => {
@@ -545,6 +620,9 @@ export class MineViewer {
         rawBytes: this.rawBytes,
         compressedBytes: this.compressedBytes,
         instances: this.blocks.length,
+        bvhMeshes: this.bvhMeshes,
+        raycastMs: this.raycastMs,
+        bvhEnabled: true,
       });
     }
   };
@@ -595,9 +673,11 @@ export class MineViewer {
   };
 
   private pick(ev: PointerEvent): { point: Vector3; object: Object3D; instanceId?: number } | null {
+    const started = performance.now();
     const rect = this.canvas.getBoundingClientRect();
     this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.firstHitOnly = true;
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const targets: Object3D[] = [];
     this.root.traverse((o) => {
@@ -607,6 +687,7 @@ export class MineViewer {
     });
     const hits = this.raycaster.intersectObjects(targets, false);
     const hit = hits.find((h) => h.object.visible);
+    this.raycastMs = performance.now() - started;
     if (!hit) return null;
     return { point: hit.point.clone(), object: hit.object, instanceId: hit.instanceId };
   }
@@ -766,8 +847,8 @@ export class MineViewer {
     this.blockMesh = null;
     this.measurePts = [];
     this.annotations = [];
-    this.root.clear();
-    this.overlay.clear();
+    this.disposeObject(this.root);
+    this.disposeObject(this.overlay);
     this.events.onResources?.(null);
     this.events.onSelect?.(null);
     this.events.onMeasure?.(null);

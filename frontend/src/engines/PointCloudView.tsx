@@ -48,7 +48,10 @@ export default function PointCloudView({
     resize();
 
     (async () => {
-      const index = await fetch("/api/v1/datasets/openpit-points/octree").then((r) => r.json());
+      try {
+      const indexRes = await fetch("/api/v1/datasets/openpit-points/octree");
+      if (!indexRes.ok) throw new Error("Point cloud index unavailable");
+      const index = await indexRes.json();
       const nodes = (index.nodes as Array<{ id: string; level: number }>).filter((n) => n.level >= 1).slice(0, 12);
       const positions: number[] = [];
       const colors: number[] = [];
@@ -95,6 +98,9 @@ export default function PointCloudView({
         camera.far = sphere.radius * 40;
         camera.updateProjectionMatrix();
       }
+      } catch {
+        // Keep the viewport alive if a stream fails; the studio status line reports load issues.
+      }
     })();
 
     let anim = 0;
@@ -106,10 +112,27 @@ export default function PointCloudView({
     };
     loop();
     window.addEventListener("resize", resize);
+    const onLost = (event: Event) => {
+      event.preventDefault();
+      cancelAnimationFrame(anim);
+    };
+    const onRestored = () => {
+      if (!disposed) loop();
+    };
+    canvas.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextrestored", onRestored);
     return () => {
       disposed = true;
       cancelAnimationFrame(anim);
       window.removeEventListener("resize", resize);
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
+      if (points) {
+        points.geometry.dispose();
+        const material = points.material;
+        if (Array.isArray(material)) material.forEach((item) => item.dispose());
+        else material.dispose();
+      }
       controls.dispose();
       renderer.dispose();
     };
