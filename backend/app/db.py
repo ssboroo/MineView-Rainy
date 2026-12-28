@@ -85,6 +85,12 @@ class SpatialStore:
                           hash TEXT NOT NULL,
                           created_at TEXT NOT NULL
                         );
+                        CREATE TABLE IF NOT EXISTS kv (
+                          kind TEXT NOT NULL,
+                          id TEXT NOT NULL,
+                          json TEXT NOT NULL,
+                          PRIMARY KEY (kind, id)
+                        );
                         """
                     )
                 )
@@ -108,7 +114,7 @@ class SpatialStore:
 
     def put(self, kind: str, id_: str, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload)
-        if self.engine is not None and self.backend == "postgis":
+        if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
             with self.engine.begin() as conn:
                 if kind == "share":
@@ -194,7 +200,7 @@ class SpatialStore:
         self.sqlite.commit()
 
     def get(self, kind: str, id_: str) -> dict[str, Any] | None:
-        if self.engine is not None and self.backend == "postgis":
+        if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
             with self.engine.connect() as conn:
                 if kind == "share":
@@ -214,7 +220,7 @@ class SpatialStore:
         return json.loads(row["json"]) if row else None
 
     def list(self, kind: str) -> list[dict[str, Any]]:
-        if self.engine is not None and self.backend == "postgis":
+        if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
             with self.engine.connect() as conn:
                 if kind == "share":
@@ -233,6 +239,20 @@ class SpatialStore:
         assert self.sqlite is not None
         rows = self.sqlite.execute("SELECT json FROM kv WHERE kind = ?", (kind,)).fetchall()
         return [json.loads(r["json"]) for r in rows]
+
+    def delete(self, kind: str, id_: str) -> None:
+        if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
+            table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
+            with self.engine.begin() as conn:
+                conn.execute(text(f"DELETE FROM {table} WHERE id = :id"), {"id": id_})
+            return
+        if self.engine is not None:
+            with self.engine.begin() as conn:
+                conn.execute(text("DELETE FROM kv WHERE kind = :kind AND id = :id"), {"kind": kind, "id": id_})
+            return
+        assert self.sqlite is not None
+        self.sqlite.execute("DELETE FROM kv WHERE kind = ? AND id = ?", (kind, id_))
+        self.sqlite.commit()
 
 
 _store: SpatialStore | None = None

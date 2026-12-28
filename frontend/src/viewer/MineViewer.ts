@@ -59,6 +59,7 @@ import { createUndergroundScene } from "./projects/underground";
 import { createExplorationScene } from "./projects/exploration";
 import { loadUserFile } from "./loaders/files";
 import { accelerateObject, installBvh } from "./bvh";
+import { OctreeTileLoader, type OctreeTelemetry } from "./octree/loader";
 
 export interface ViewerEvents {
   onHover?: (info: HoverReadout | null) => void;
@@ -83,6 +84,10 @@ export interface PerfStats {
   bvhMeshes: number;
   raycastMs: number;
   bvhEnabled: boolean;
+  drawCalls: number;
+  triangles: number;
+  octreeTiles: number;
+  octreeMemoryMb: number;
 }
 
 interface LayerRecord extends LayerState {
@@ -133,7 +138,17 @@ export class MineViewer {
     y: 0,
     z: 0,
   };
-  private clipPlanes = [new Plane(new Vector3(-1, 0, 0), 0), new Plane(new Vector3(0, -1, 0), 0), new Plane(new Vector3(0, 0, -1), 0)];
+  private clipPlanes = [
+    new Plane(new Vector3(-1, 0, 0), 0),
+    new Plane(new Vector3(0, -1, 0), 0),
+    new Plane(new Vector3(0, 0, -1), 0),
+    new Plane(new Vector3(1, 0, 0), 0),
+    new Plane(new Vector3(0, 1, 0), 0),
+    new Plane(new Vector3(0, 0, 1), 0),
+  ];
+  private octree: OctreeTileLoader | null = null;
+  private octreeTelemetry: OctreeTelemetry | null = null;
+  private octreeTick = 0;
   private bounds: Bounds3 = emptyBounds();
   private blocks: BlockRecord[] = [];
   private blockMesh: InstancedMesh | null = null;
@@ -188,6 +203,8 @@ export class MineViewer {
     rim.position.set(-0.2, 0.9, 0.55);
     this.scene.add(rim);
     this.scene.add(this.root, this.overlay, this.gisGroup, this.compareGroup);
+    this.octree = new OctreeTileLoader("openpit-blocks");
+    this.scene.add(this.octree.group);
     this.bind();
     this.resize();
     this.loop();
@@ -543,6 +560,47 @@ export class MineViewer {
     this.controls.update();
   }
 
+  flyToPoint(x: number, y: number, z: number): void {
+    const target = new Vector3(x, y, z);
+    this.flyTo(target.clone().add(new Vector3(80, -90, 55)), target);
+  }
+
+  highlightHole(holeId: string): void {
+    this.root.traverse((obj) => {
+      if (obj.userData.holeId === holeId) {
+        const mesh = obj as Mesh;
+        const mat = mesh.material as MeshStandardMaterial | undefined;
+        if (mat && "emissive" in mat) mat.emissive = new Color("#f59e0b");
+      }
+    });
+  }
+
+  focusBench(bench: number): void {
+    if (!this.blockMesh) return;
+    const matrix = new Matrix4();
+    this.blocks.forEach((block, i) => {
+      this.blockMesh!.getMatrixAt(i, matrix);
+      const visible = Math.abs(block.z - bench) <= 12;
+      if (!visible) {
+        matrix.makeTranslation(block.x, block.y, block.z);
+        matrix.scale(new Vector3());
+        this.blockMesh!.setMatrixAt(i, matrix);
+      }
+    });
+    this.blockMesh.instanceMatrix.needsUpdate = true;
+    this.flyToPoint(this.blocks[0]?.x ?? 452000, this.blocks[0]?.y ?? 5312000, bench);
+  }
+
+  async refreshOctree(): Promise<OctreeTelemetry | null> {
+    if (!this.octree) return null;
+    const height = this.canvas.clientHeight || 800;
+    this.octreeTelemetry = await this.octree.update(this.camera, height);
+    this.visibleNodes = this.octreeTelemetry.visibleNodes;
+    this.culledNodes = this.octreeTelemetry.culledNodes;
+    this.currentLod = String(this.octreeTelemetry.lod);
+    return this.octreeTelemetry;
+  }
+
   setAnnotations(annotations: Annotation[]): void {
     this.annotations = annotations.map((a) => ({ ...a, position: { ...a.position } }));
     this.rebuildAnnotationSprites();
@@ -604,6 +662,8 @@ export class MineViewer {
     }
     this.controls.update();
     this.applyFrustumCulling();
+    this.octreeTick += 1;
+    if (this.octree && this.octreeTick % 8 === 0) void this.refreshOctree().catch(() => undefined);
     this.renderer.render(this.scene, this.camera);
     this.frames += 1;
     const now = performance.now();
@@ -623,6 +683,10 @@ export class MineViewer {
         bvhMeshes: this.bvhMeshes,
         raycastMs: this.raycastMs,
         bvhEnabled: true,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        octreeTiles: this.octreeTelemetry?.loadedTiles ?? 0,
+        octreeMemoryMb: this.octreeTelemetry?.memoryMb ?? 0,
       });
     }
   };
@@ -685,6 +749,10 @@ export class MineViewer {
       const mesh = o as Mesh;
       if (mesh.isMesh || (o as Points).isPoints || (o as Line).isLine) targets.push(o);
     });
+    this.octree?.group.traverse((o) => {
+      const mesh = o as Mesh;
+      if (mesh.isMesh) targets.push(o);
+    });
     const hits = this.raycaster.intersectObjects(targets, false);
     const hit = hits.find((h) => h.object.visible);
     this.raycastMs = performance.now() - started;
@@ -702,6 +770,18 @@ export class MineViewer {
       layerId,
       layerName: layer?.nameEn,
     };
+    if (hit.object.userData.rows && hit.instanceId != null) {
+      const row = (hit.object.userData.rows as Array<Record<string, number | string>>)[hit.instanceId];
+      if (row) {
+        info.grade = Number(this.gradeField === "fe" ? row.fe : this.gradeField === "au" ? row.au : row.cu);
+        info.gradeLabel = this.gradeField === "fe" ? "Fe %" : this.gradeField === "au" ? "Au g/t" : "Cu %";
+        info.lithology = String(row.lithology ?? "");
+        info.easting = Number(row.x);
+        info.northing = Number(row.y);
+        info.elevation = Number(row.z);
+        info.blockId = String(row.rid ?? hit.instanceId);
+      }
+    }
     if (this.blockMesh && hit.object === this.blockMesh && hit.instanceId != null) {
       const b = this.blocks[hit.instanceId];
       if (b) {
@@ -759,7 +839,9 @@ export class MineViewer {
         const ac = new Vector3(pts[i + 1].x - pts[0].x, pts[i + 1].y - pts[0].y, pts[i + 1].z - pts[0].z);
         area += ab.cross(ac).length() / 2;
       }
-      const volume = this.measureMode === "volume" ? area * 12 : undefined;
+      const zs = pts.map((p) => p.z);
+      const thickness = Math.max(1, Math.max(...zs) - Math.min(...zs) || 12);
+      const volume = this.measureMode === "volume" ? area * thickness : undefined;
       this.events.onMeasure?.({
         mode: this.measureMode,
         points: pts,
@@ -998,9 +1080,15 @@ export class MineViewer {
   }
 
   private applyClipping(): void {
-    this.clipPlanes[0].constant = this.clipping.xEnabled ? this.clipping.x : 1e12;
-    this.clipPlanes[1].constant = this.clipping.yEnabled ? this.clipping.y : 1e12;
-    this.clipPlanes[2].constant = this.clipping.zEnabled ? this.clipping.z : 1e12;
+    const spanX = Math.max(8, (this.bounds.max.x - this.bounds.min.x) * 0.08);
+    const spanY = Math.max(8, (this.bounds.max.y - this.bounds.min.y) * 0.08);
+    const spanZ = Math.max(8, (this.bounds.max.z - this.bounds.min.z) * 0.08);
+    this.clipPlanes[0].constant = this.clipping.xEnabled ? this.clipping.x + spanX : 1e12;
+    this.clipPlanes[1].constant = this.clipping.yEnabled ? this.clipping.y + spanY : 1e12;
+    this.clipPlanes[2].constant = this.clipping.zEnabled ? this.clipping.z + spanZ : 1e12;
+    this.clipPlanes[3].constant = this.clipping.xEnabled ? -(this.clipping.x - spanX) : 1e12;
+    this.clipPlanes[4].constant = this.clipping.yEnabled ? -(this.clipping.y - spanY) : 1e12;
+    this.clipPlanes[5].constant = this.clipping.zEnabled ? -(this.clipping.z - spanZ) : 1e12;
     const planes = this.activePlanes();
     const apply = (root: Object3D) => {
       root.traverse((o) => {
@@ -1021,9 +1109,9 @@ export class MineViewer {
 
   private activePlanes(): Plane[] {
     const planes: Plane[] = [];
-    if (this.clipping.xEnabled) planes.push(this.clipPlanes[0]);
-    if (this.clipping.yEnabled) planes.push(this.clipPlanes[1]);
-    if (this.clipping.zEnabled) planes.push(this.clipPlanes[2]);
+    if (this.clipping.xEnabled) planes.push(this.clipPlanes[0], this.clipPlanes[3]);
+    if (this.clipping.yEnabled) planes.push(this.clipPlanes[1], this.clipPlanes[4]);
+    if (this.clipping.zEnabled) planes.push(this.clipPlanes[2], this.clipPlanes[5]);
     return planes;
   }
 

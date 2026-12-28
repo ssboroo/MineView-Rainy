@@ -136,5 +136,6 @@ def get_storage() -> StorageAdapter:
     global _storage
     if _storage is None:
         settings = get_settings()
-        _storage = S3StorageAdapter() if settings.storage_provider == "s3" else LocalStorageAdapter()
+        use_s3 = settings.storage_provider == "s3" or bool(settings.aws_s3_bucket)
+        _storage = S3StorageAdapter() if use_s3 else LocalStorageAdapter()
     return _storage

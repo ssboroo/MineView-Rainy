@@ -18,3 +18,5 @@ shapely==2.0.6
 laspy==2.7.0
 ezdxf==1.4.5
 omf==1.0.1
+PyJWT==2.7.0
+sqlparse==0.6.1
