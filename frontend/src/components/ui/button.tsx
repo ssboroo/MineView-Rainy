@@ -8,10 +8,10 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-white/5 text-slate-100 hover:bg-white/10 border border-white/10",
+        default: "bg-[var(--hover)] text-[var(--text)] hover:bg-[var(--hover)] border border-[var(--line)]",
         primary: "bg-amber-500 text-slate-950 hover:bg-amber-400",
-        ghost: "text-slate-300 hover:bg-white/8 hover:text-white",
-        active: "bg-amber-500/15 text-amber-300 border border-amber-400/40",
+        ghost: "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]",
+        active: "bg-amber-500/15 text-amber-600 border border-amber-400/40",
       },
       size: {
         default: "h-8 px-2.5",

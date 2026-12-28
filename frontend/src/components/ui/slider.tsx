@@ -28,7 +28,7 @@ export function Slider({
       disabled={disabled}
       onValueChange={(next) => onValueChange(next[0] ?? value)}
     >
-      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/10">
+      <SliderPrimitive.Track className="relative h-1 w-full grow overflow-hidden rounded-full bg-[var(--line)]">
         <SliderPrimitive.Range className="absolute h-full bg-amber-400" />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb className="block h-3.5 w-3.5 rounded-full border border-amber-200 bg-amber-400 shadow focus:outline-none" />

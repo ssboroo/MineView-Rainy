@@ -18,7 +18,7 @@ export function Switch({
       disabled={disabled}
       onCheckedChange={onCheckedChange}
       className={cn(
-        "peer inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-white/10 bg-white/10 transition-colors data-[state=checked]:bg-amber-500",
+        "peer inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-[var(--line)] bg-[var(--line)] transition-colors data-[state=checked]:bg-amber-500",
         className,
       )}
     >

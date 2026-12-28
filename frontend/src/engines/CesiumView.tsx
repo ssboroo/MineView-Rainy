@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-export default function CesiumView({ epsgLon, epsgLat }: { epsgLon: number; epsgLat: number }) {
+export default function CesiumView({ epsgLon, epsgLat, siteLabel }: { epsgLon: number; epsgLat: number; siteLabel: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export default function CesiumView({ epsgLon, epsgLat }: { epsgLon: number; epsg
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
         label: {
-          text: "Mine site",
+          text: siteLabel,
           font: "13px sans-serif",
           fillColor: Cesium.Color.WHITE,
           pixelOffset: new Cesium.Cartesian2(0, -18),
@@ -151,7 +151,7 @@ export default function CesiumView({ epsgLon, epsgLat }: { epsgLon: number; epsg
       cancelled = true;
       viewer?.destroy();
     };
-  }, [epsgLon, epsgLat]);
+  }, [epsgLon, epsgLat, siteLabel]);
 
   return <div ref={ref} className="engine-view" />;
 }

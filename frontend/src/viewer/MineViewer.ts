@@ -5,7 +5,9 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CanvasTexture,
   DirectionalLight,
+  HemisphereLight,
   DoubleSide,
   Frustum,
   GridHelper,
@@ -27,7 +29,6 @@ import {
   SphereGeometry,
   Sprite,
   SpriteMaterial,
-  CanvasTexture,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -168,20 +169,24 @@ export class MineViewer {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
-    this.scene.background = new Color("#08101c");
+    this.scene.background = this.makeBackdrop("dark");
     this.camera = new PerspectiveCamera(50, 1, 0.5, 200000);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
-    this.scene.add(new AmbientLight(0xffffff, 0.55));
-    const sun = new DirectionalLight(0xfff4e0, 1.05);
-    sun.position.set(0.4, -0.7, 1);
+    this.scene.add(new HemisphereLight(0xdbeafe, 0x1e293b, 0.72));
+    this.scene.add(new AmbientLight(0xffffff, 0.22));
+    const sun = new DirectionalLight(0xfff4e0, 1.28);
+    sun.position.set(0.55, -0.85, 1.15);
     this.scene.add(sun);
-    const fill = new DirectionalLight(0x9ecbff, 0.35);
-    fill.position.set(-0.6, 0.4, 0.3);
+    const fill = new DirectionalLight(0x9ecbff, 0.42);
+    fill.position.set(-0.7, 0.45, 0.35);
     this.scene.add(fill);
+    const rim = new DirectionalLight(0xfde68a, 0.28);
+    rim.position.set(-0.2, 0.9, 0.55);
+    this.scene.add(rim);
     this.scene.add(this.root, this.overlay, this.gisGroup, this.compareGroup);
     this.bind();
     this.resize();
@@ -194,6 +199,34 @@ export class MineViewer {
 
   setReadOnly(value: boolean): void {
     this.readOnly = value;
+  }
+
+  setTheme(theme: "dark" | "light"): void {
+    const previous = this.scene.background;
+    this.scene.background = this.makeBackdrop(theme);
+    if (previous instanceof CanvasTexture) previous.dispose();
+  }
+
+  private makeBackdrop(theme: "dark" | "light"): CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const gradient = ctx.createRadialGradient(256, 170, 30, 256, 256, 380);
+      if (theme === "light") {
+        gradient.addColorStop(0, "#f4f7fb");
+        gradient.addColorStop(1, "#cfd9e6");
+      } else {
+        gradient.addColorStop(0, "#0b1120");
+        gradient.addColorStop(1, "#060911");
+      }
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 512, 512);
+    }
+    const texture = new CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    return texture;
   }
 
   dispose(): void {
