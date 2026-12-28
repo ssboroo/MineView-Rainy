@@ -38,7 +38,10 @@ class SpatialStore:
                 self.engine = engine
                 return
             except Exception:
-                pass
+                if self.settings.mineview_production:
+                    raise RuntimeError("PostGIS unavailable") from None
+        if self.settings.mineview_production:
+            raise RuntimeError("Production cannot use SQLite")
         path = Path(self.settings.sqlite_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.sqlite = sqlite3.connect(path, check_same_thread=False)

@@ -39,8 +39,11 @@ from .db import get_store
 from .storage import LocalStorageAdapter, get_storage
 from fastapi import BackgroundTasks
 
+from .production import COOKIE, authorize, validate_production
+
 settings = get_settings()
-app = FastAPI(title="MineView Cloud API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
+validate_production(settings)
+app = FastAPI(title="MineView Rainy API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
 _cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
@@ -62,6 +65,11 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 async def production_middleware(request: Request, call_next):
     started = time.perf_counter()
     path = request.url.path
+    if settings.mineview_production:
+        try:
+            authorize(request, settings)
+        except HTTPException as error:
+            return JSONResponse({"detail": error.detail}, status_code=error.status_code)
     if path.startswith("/api/") and path not in {"/api/v1/health", "/api/health", "/api/v1/ready"}:
         now = time.time()
         bucket = _rate_hits[request.client.host if request.client else "unknown"]
@@ -140,7 +148,9 @@ def assert_share_access(record: dict[str, Any], passcode: str | None) -> None:
 
 @app.on_event("startup")
 def startup() -> None:
-    get_store()
+    store = get_store()
+    if settings.mineview_production and store.backend != "postgis":
+        raise RuntimeError("Production requires PostGIS")
     run_migrations()
     get_analytics()
     get_storage()
@@ -159,7 +169,8 @@ def health() -> dict:
     storage = get_storage()
     return {
         "ok": True,
-        "name": "MineView Cloud",
+        "name": "MineView Rainy",
+        "privateStudio": settings.mineview_production,
         "storageProvider": storage.provider,
         "database": store.backend,
         "analytics": "duckdb",
@@ -188,8 +199,18 @@ def auth_register(body: dict) -> dict:
 
 
 @app.post("/api/v1/auth/login")
-def auth_login(body: dict) -> dict:
-    return login_user(str(body.get("email") or ""), str(body.get("password") or ""))
+def auth_login(body: dict, response: Response) -> dict:
+    user = login_user(str(body.get("email") or ""), str(body.get("password") or ""))
+    if settings.mineview_production:
+        response.set_cookie(COOKIE, user["token"], secure=True, httponly=True, samesite="strict", max_age=43200)
+        response.headers["Cache-Control"] = "no-store"
+    return user
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(response: Response) -> dict:
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+    return {"ok": True}
 
 
 @app.get("/api/v1/auth/me")

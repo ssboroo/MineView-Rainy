@@ -10,6 +10,10 @@ class ApiKeyRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
+    stage: Literal["2024 Q1","2024 Q3","2025 Q1","2025 Q4","2026 Q2"] | None = None
+    bbox: list[float] | None = Field(default=None, min_length=6, max_length=6)
+    zMin: float | None = None
+    zMax: float | None = None
     cutoff: float | None = None
     gradeField: str | None = None
     cuMin: float | None = None

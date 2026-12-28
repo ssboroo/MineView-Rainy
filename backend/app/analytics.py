@@ -300,8 +300,7 @@ class AnalyticsEngine:
         with self.lock:
             return self._query(dataset_id, payload)
 
-    def _query(self, dataset_id: str, payload: dict) -> dict:
-        table = self.table_for(dataset_id)
+    def _filters(self, table: str, payload: dict) -> str:
         cutoff = float(payload.get("cutoff", 0.0))
         grade_field = payload.get("gradeField", "cu")
         bbox = payload.get("bbox")
@@ -315,28 +314,35 @@ class AnalyticsEngine:
             if payload.get(extra) is not None and table == "blocks_openpit":
                 clauses.append(f"{field} >= {float(payload[extra])}")
         stage = payload.get("stage")
-        if stage and table == "blocks_openpit" and stage != "2026 Q2":
+        if stage and table == "blocks_openpit":
             order = ["2024 Q1", "2024 Q3", "2025 Q1", "2025 Q4", "2026 Q2"]
             if stage in order:
                 mined_before = order[: order.index(stage) + 1]
                 allowed = ",".join(f"'{s}'" for s in mined_before)
                 # At a stage, show remaining plus blocks mined after this stage.
-                clauses.append(f"(mined_period = 'remaining' OR mined_period NOT IN ({allowed}) OR mined_period = '{stage}')")
+                clauses.append(f"(mined_period = 'remaining' OR mined_period NOT IN ({allowed}))")
         elif table == "points_openpit":
             clauses.append(f"cu >= {cutoff}")
         if bbox and len(bbox) == 6:
-            xmin, ymin, z0, xmax, ymax, z1 = bbox
+            xmin, ymin, z0, xmax, ymax, z1 = map(float, bbox)
             clauses.append(f"x BETWEEN {xmin} AND {xmax} AND y BETWEEN {ymin} AND {ymax} AND z BETWEEN {z0} AND {z1}")
         if zmin is not None:
             clauses.append(f"z >= {float(zmin)}")
         if zmax is not None:
             clauses.append(f"z <= {float(zmax)}")
         if lithology and table != "points_openpit":
+            lithology = str(lithology).replace("'", "''")
             clauses.append(f"lithology = '{lithology}'")
         polygon = payload.get("polygon")
         if polygon and table == "blocks_openpit":
             clauses.append(self._polygon_clause(polygon))
-        where = " AND ".join(clauses)
+        return " AND ".join(clauses)
+
+    def _query(self, dataset_id: str, payload: dict) -> dict:
+        cutoff = float(payload.get("cutoff", 0.0))
+        table = self.table_for(dataset_id)
+        grade_field = payload.get("gradeField", "cu")
+        where = self._filters(table, payload)
         if table == "blocks_openpit":
             sql = f"""
             SELECT
@@ -614,12 +620,8 @@ class AnalyticsEngine:
     def export_parquet(self, dataset_id: str, payload: dict | None = None) -> bytes:
         table = self.table_for(dataset_id)
         with self.lock:
-            frame = self.con.execute(f"SELECT * FROM {table}").df()
-        if payload and payload.get("polygon") and table == "blocks_openpit":
-            ring = [(float(p[0]), float(p[1])) for p in payload["polygon"]]
-            if ring and ring[0] != ring[-1]:
-                ring.append(ring[0])
-            frame = frame[frame.apply(lambda row: _point_in_ring(float(row.x), float(row.y), ring), axis=1)]
+            where = self._filters(table, payload) if payload else "1=1"
+            frame = self.con.execute(f"SELECT * FROM {table} WHERE {where}").df()
         sink = pa.BufferOutputStream()
         arrow = pa.Table.from_pandas(frame, preserve_index=False)
         metadata = dict(arrow.schema.metadata or {})

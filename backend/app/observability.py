@@ -130,7 +130,7 @@ def deep_ready(store, analytics, storage) -> dict[str, Any]:
     except Exception as exc:
         details["duckdb"] = str(exc)
     try:
-        key = f"health/{uuid.uuid4().hex}.txt"
+        key = "health/ready.txt"
         payload = b"mineview-ready"
         storage.put_bytes(key, payload, "text/plain")
         read = storage.get_bytes(key)
