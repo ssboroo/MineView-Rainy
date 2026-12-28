@@ -1,0 +1,40 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "license-upload",
+        "name": "Uploaded license",
+        "kind": "polygon"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              106.84,
+              43
+            ],
+            [
+              106.86,
+              43
+            ],
+            [
+              106.86,
+              43.016
+            ],
+            [
+              106.84,
+              43.016
+            ],
+            [
+              106.84,
+              43
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

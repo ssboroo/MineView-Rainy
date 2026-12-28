@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import time
+from pathlib import Path
+from typing import Protocol
+from urllib.parse import quote
+
+from .config import get_settings
+
+
+class StorageAdapter(Protocol):
+    provider: str
+
+    def put_bytes(self, key: str, data: bytes, content_type: str) -> None: ...
+    def get_bytes(self, key: str) -> bytes | None: ...
+    def public_url(self, key: str) -> str: ...
+    def presign_put(self, key: str, content_type: str, expires: int = 900) -> dict: ...
+    def presign_get(self, key: str, expires: int = 900) -> dict: ...
+
+
+class LocalStorageAdapter:
+    provider = "local"
+
+    def __init__(self) -> None:
+        settings = get_settings()
+        self.root = Path(settings.local_data_dir) / "objects"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.secret = settings.local_signing_secret.encode()
+        self.base = settings.public_base_url.rstrip("/")
+
+    def _path(self, key: str) -> Path:
+        path = self.root / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
+        path = self._path(key)
+        path.write_bytes(data)
+        path.with_suffix(path.suffix + ".ctype").write_text(content_type, encoding="utf-8")
+
+    def get_bytes(self, key: str) -> bytes | None:
+        path = self.root / key
+        if not path.exists():
+            return None
+        return path.read_bytes()
+
+    def public_url(self, key: str) -> str:
+        return f"{self.base}/api/v1/storage/objects/{quote(key)}"
+
+    def _sign(self, method: str, key: str, expires: int) -> str:
+        exp = str(int(time.time()) + expires)
+        sig = hmac.new(self.secret, f"{method}:{key}:{exp}".encode(), hashlib.sha256).hexdigest()
+        return f"{exp}.{sig}"
+
+    def verify(self, method: str, key: str, token: str) -> bool:
+        try:
+            exp, sig = token.split(".", 1)
+        except ValueError:
+            return False
+        if int(exp) < time.time():
+            return False
+        expected = hmac.new(self.secret, f"{method}:{key}:{exp}".encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, sig)
+
+    def presign_put(self, key: str, content_type: str, expires: int = 900) -> dict:
+        token = self._sign("PUT", key, expires)
+        return {
+            "url": f"{self.base}/api/v1/storage/upload?key={quote(key)}&token={token}",
+            "method": "PUT",
+            "headers": {"Content-Type": content_type},
+            "expiresIn": expires,
+        }
+
+    def presign_get(self, key: str, expires: int = 900) -> dict:
+        token = self._sign("GET", key, expires)
+        return {
+            "url": f"{self.base}/api/v1/storage/download?key={quote(key)}&token={token}",
+            "method": "GET",
+            "expiresIn": expires,
+        }
+
+
+class S3StorageAdapter:
+    provider = "s3"
+
+    def __init__(self) -> None:
+        import boto3
+
+        settings = get_settings()
+        if not settings.aws_s3_bucket:
+            raise RuntimeError("STORAGE_PROVIDER=s3 requires AWS_S3_BUCKET")
+        self.bucket = settings.aws_s3_bucket
+        self.region = settings.aws_region
+        self.cloudfront = settings.aws_cloudfront_domain
+        self.client = boto3.client("s3", region_name=self.region)
+
+    def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=content_type)
+
+    def get_bytes(self, key: str) -> bytes | None:
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+            return obj["Body"].read()
+        except Exception:
+            return None
+
+    def public_url(self, key: str) -> str:
+        if self.cloudfront:
+            host = self.cloudfront.replace("https://", "").replace("http://", "")
+            return f"https://{host}/{key}"
+        return f"https://{self.bucket}.s3.{self.region}.amazonaws.com/{key}"
+
+    def presign_put(self, key: str, content_type: str, expires: int = 900) -> dict:
+        url = self.client.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": self.bucket, "Key": key, "ContentType": content_type},
+            ExpiresIn=expires,
+        )
+        return {"url": url, "method": "PUT", "headers": {"Content-Type": content_type}, "expiresIn": expires}
+
+    def presign_get(self, key: str, expires: int = 900) -> dict:
+        url = self.client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self.bucket, "Key": key},
+            ExpiresIn=expires,
+        )
+        return {"url": url, "method": "GET", "expiresIn": expires}
+
+
+_storage: StorageAdapter | None = None
+
+
+def get_storage() -> StorageAdapter:
+    global _storage
+    if _storage is None:
+        settings = get_settings()
+        _storage = S3StorageAdapter() if settings.storage_provider == "s3" else LocalStorageAdapter()
+    return _storage

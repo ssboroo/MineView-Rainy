@@ -1,0 +1,115 @@
+import {
+  BufferGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Object3D,
+} from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
+import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { csvToObject, parseCsv } from "./csv";
+import { parseDxf } from "./dxf";
+import { parseMeshJson } from "./meshjson";
+import { parseSurpacDtm, parseSurpacStr } from "./surpac";
+
+function tagLayer(root: Object3D, layerId: string): void {
+  root.traverse((obj) => {
+    obj.userData.layerId = layerId;
+    const mesh = obj as Mesh;
+    if (mesh.isMesh && mesh.geometry && !mesh.geometry.getAttribute("normal")) {
+      mesh.geometry.computeVertexNormals();
+    }
+    if (mesh.isMesh && !mesh.material) {
+      mesh.material = new MeshStandardMaterial({ color: "#c9843a", roughness: 0.7 });
+    }
+  });
+}
+
+function meshFromGeometry(geo: BufferGeometry, layerId: string, color: string): Mesh {
+  if (!geo.getAttribute("normal")) geo.computeVertexNormals();
+  const mesh = new Mesh(geo, new MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.04 }));
+  mesh.userData.layerId = layerId;
+  return mesh;
+}
+
+export async function loadUserFile(file: File): Promise<{ group: Group; layerName: string }> {
+  const name = file.name;
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const group = new Group();
+  group.name = name;
+
+  if (ext === "csv" || ext === "dat") {
+    const table = parseCsv(await file.text());
+    const obj = csvToObject(table);
+    group.add(obj);
+    return { group, layerName: name };
+  }
+  if (ext === "str") {
+    group.add(parseSurpacStr(await file.text()));
+    return { group, layerName: name };
+  }
+  if (ext === "dtm") {
+    group.add(parseSurpacDtm(await file.text()));
+    return { group, layerName: name };
+  }
+  if (ext === "json" || ext === "omf" || ext === "geojson") {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as { type?: string; features?: unknown };
+    if (parsed.type === "FeatureCollection" || parsed.features) {
+      group.userData.geojson = parsed;
+      return { group, layerName: name };
+    }
+    group.add(parseMeshJson(text));
+    return { group, layerName: name };
+  }
+  if (ext === "dxf") {
+    group.add(parseDxf(await file.text()));
+    return { group, layerName: name };
+  }
+  if (ext === "obj") {
+    const text = await file.text();
+    const obj = new OBJLoader().parse(text);
+    tagLayer(obj, `file-${name}`);
+    group.add(obj);
+    return { group, layerName: name };
+  }
+  if (ext === "stl") {
+    const geo = new STLLoader().parse(await file.arrayBuffer());
+    group.add(meshFromGeometry(geo, `file-${name}`, "#94a3b8"));
+    return { group, layerName: name };
+  }
+  if (ext === "ply") {
+    const geo = new PLYLoader().parse(await file.arrayBuffer());
+    group.add(meshFromGeometry(geo, `file-${name}`, "#7dd3fc"));
+    return { group, layerName: name };
+  }
+  if (ext === "glb" || ext === "gltf") {
+    const loader = new GLTFLoader();
+    const buffer = await file.arrayBuffer();
+    const gltf = await loader.parseAsync(buffer, "");
+    tagLayer(gltf.scene, `file-${name}`);
+    group.add(gltf.scene);
+    return { group, layerName: name };
+  }
+  throw new Error(`Unsupported file type: ${ext}`);
+}
+
+export async function fileToStored(file: File): Promise<{ name: string; mime: string; data: string }> {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return { name: file.name, mime: file.type || "application/octet-stream", data: btoa(binary) };
+}
+
+export function storedToFile(stored: { name: string; mime: string; data: string }): File {
+  const binary = atob(stored.data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new File([bytes], stored.name, { type: stored.mime });
+}

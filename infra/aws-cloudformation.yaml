@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: MineView Cloud S3, CloudFront, and compute environment
+Parameters:
+  AwsRegionHint:
+    Type: String
+    Default: ap-southeast-1
+    AllowedValues: [ap-southeast-1, ap-southeast-2, us-west-2, sa-east-1, eu-central-1]
+  BucketName:
+    Type: String
+    Default: mineview-cloud-exports
+Resources:
+  ExportBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ["*"]
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedOrigins: ["*"]
+            ExposedHeaders: [ETag]
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Origins:
+          - Id: s3origin
+            DomainName: !GetAtt ExportBucket.RegionalDomainName
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: s3origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          ForwardedValues:
+            QueryString: false
+  ApiRoleHint:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+Outputs:
+  Bucket: { Value: !Ref ExportBucket }
+  RegionHint: { Value: !Ref AwsRegionHint }
+  CloudFrontDomain: { Value: !GetAtt Cdn.DomainName }
