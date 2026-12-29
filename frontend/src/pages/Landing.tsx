@@ -37,14 +37,23 @@ export default function Landing() {
       <div className="mv-title">
         <h1>{first}<br/><span>{second}</span></h1>
         <p>{body}</p>
-        <div><a className="mv-start" href={launch}>{open}</a><a href="#product">{t(lang,"blockModel")} ↓</a></div>
+        <div><a className="mv-start" href={launch}>{open}</a><a href="#product">{t(lang,"cutoff")} ↓</a></div>
       </div>
       <div id="formats"><small>{formats}</small>{["DXF","LAS","OMF","CSV","Parquet"].map(x=><span key={x}>{x}</span>)}</div>
     </section>
     <main id="product" className="mx-auto max-w-7xl px-6 py-10">
       <Guide lang={lang} summary/>
       <section className="lead-area" id="demo">
-       <div><h2>{demo}</h2><p>{t(lang,"landingBody")}</p><a href={link("docs",lang)}>{t(lang,"help")} ↗</a>　<a href={link("api",lang)}>API ↗</a></div>
+       <div><h2>{demo}</h2><p>{{
+          mn:"Ямар файл дээр юу шалгахыг хүсэж байгаагаа бичээрэй. Жишээ нь, CSV загвар дээр зэсийн агуулгын босгыг 0.30%-аас 0.50% болгоход хэдэн блок үлдэхийг харуулж болно.",
+          en:"Tell us your file format and the question you want to answer. For example, how many blocks remain when the copper cutoff rises from 0.30% to 0.50%?",
+          zh:"请说明文件格式和想解决的问题。例如，铜边界品位从 0.30% 提高到 0.50% 后还剩多少矿块？",
+          ru:"Укажите формат файла и задачу. Например, сколько блоков останется при повышении порога содержания меди с 0,30 до 0,50 %?",
+          de:"Nenne Dateiformat und Ziel. Wie viele Blöcke bleiben zum Beispiel, wenn der Grenzgehalt von 0,30 auf 0,50 % Cu steigt?",
+          fr:"Indiquez votre format de fichier et votre question. Combien de blocs reste-t-il si le seuil de cuivre passe de 0,30 à 0,50 % ?",
+          es:"Indica el formato y tu pregunta. ¿Cuántos bloques quedan al subir la ley de corte de cobre del 0,30 al 0,50 %?",
+          pt:"Indique o formato e a sua pergunta. Quantos blocos restam quando o teor de corte de cobre sobe de 0,30% para 0,50%?"
+        }[lang]}</p><a href={link("docs",lang)}>{t(lang,"help")} ↗</a>　<a href={link("api",lang)}>API ↗</a></div>
        <form className="space-y-3"
           onSubmit={async (event) => {
             event.preventDefault();
@@ -59,7 +68,7 @@ export default function Landing() {
             setSent(true)} catch {fail(true)} finally {wait(false)}
           }}
         >
-          <h2 className="text-lg font-medium">{t(lang, "landingDemo")}</h2>
+          
           <input name="name" required placeholder={t(lang, "leadName")} className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />
           <input name="email" type="email" required placeholder="email" className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />
           <input name="company" placeholder={t(lang, "leadCompany")} className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />

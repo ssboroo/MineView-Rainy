@@ -1,4 +1,4 @@
-import {useState} from "react"
+import {useState,useRef} from "react"
 import type {Lang} from "./types"
 import {t} from "./i18n"
 import {link} from "./Brand"
@@ -174,7 +174,7 @@ export function Example({lang}:{lang:Lang}){
  <path fill="#000" fillOpacity=".17" d="M-20 0L0 10V24L-20 14Z"/>
  <path fill="#000" fillOpacity=".4" d="M20 0L0 10V24L20 14Z"/>
  </g>)}</svg>
- <div className="ore-scale"><span>0%</span><i/><span>1.30%</span></div>
+ <div className="ore-scale"><i/><div>{["0","0.25","0.50","0.75","1.00","1.30"].map(n=><span key={n}>{n}</span>)}</div></div>
  </div>
  <div className="ore-control"><h2>{title}</h2><p>{body}</p>
  <label>{t(lang,"cutoff")} <strong>{(cut/100).toFixed(2)}%</strong>
@@ -185,6 +185,7 @@ export function Example({lang}:{lang:Lang}){
 }
 
 export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
+ const sheet=useRef<HTMLDivElement>(null)
  const c=copy[lang]
  const [q,search]=useState("")
  const initial=ids.indexOf(location.hash.slice(1))
@@ -194,7 +195,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  const current=matches.find(x=>x.i===active)??matches[0]
  function select(i:number){
   search("");choose(i)
-  if(!summary)history.replaceState(null,"","#"+ids[i])
+  if(!summary){history.replaceState(null,"","#"+ids[i]);sheet.current?.scrollIntoView({block:"start"})}
  }
  if(summary)return <>
  <Example lang={lang}/>
@@ -202,7 +203,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  return <div className="guide">
  <aside><input type="search" placeholder={c[4]} aria-label={c[4]} value={q} onChange={e=>search(e.target.value)}/>
  <nav>{matches.map(({i,name})=><button key={i} aria-current={current?.i===i?"step":undefined} onClick={()=>select(i)}>0{i+1}　{name}</button>)}</nav></aside>
- {!current?<p role="status">{c[6]}</p>:<div className="guide-sheet">
+ {!current?<p role="status">{c[6]}</p>:<div className="guide-sheet" ref={sheet}>
  <div className="ore-meta"><span>{c[7]}</span><span>0{current.i+1} / 07</span></div>
  <h2>{current.name}</h2><p>{current.body}</p>
  {current.i===1&&<pre>{csv.split("\n").slice(0,4).join("\n")}</pre>}

@@ -40,3 +40,10 @@
 .guide-sheet>.ore-links{padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:1020px){.guide .ore{grid-template-columns:1fr}.guide .ore svg{max-height:230px}}
 @media(max-width:760px){.guide,.tour>div,.lead-area,.ore{grid-template-columns:1fr}.guide nav{display:flex;overflow:auto}.guide nav button{width:auto;white-space:nowrap}.tour,.lead-area{margin-top:35px}.portal header{gap:12px}.portal header .brand{width:100%}.mv-intro nav{display:flex;position:absolute;top:75px;font-size:13px;z-index:1}.mv-title{padding-top:78px}.ore-render{padding:15px}}
+
+.ore-scale{display:block}
+.ore-scale i{display:block;background:linear-gradient(90deg,#20505d 19.23%,#318779 19.23% 38.46%,#8dc6ad 38.46% 57.69%,#e1b17c 57.69% 76.92%,#e77c3b 76.92%)}
+.ore-scale div{display:flex;justify-content:space-between;margin-top:6px;font-size:10px}
+.guide-sheet{scroll-margin-top:16px}
+@media(min-width:761px){.guide aside{position:sticky;top:18px}}
+@media(max-width:760px){.mv-intro nav{width:90%;overflow-x:auto;white-space:nowrap;padding-bottom:4px}.mv-title>div a{font-size:14px}.guide nav{padding-bottom:6px}}
