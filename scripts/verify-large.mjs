@@ -21,18 +21,29 @@ try {
       if(!r.ok())console.log(await r.text());
     }
   });
-  if(process.env.REOPEN){
+  const scale=process.env.BILLION?10:1;
+  if(process.env.BILLION){
+    await page.getByRole("button",{name:"Import",exact:true}).first().click();
+    for(let i=0;i<10;i++){
+      await page.getByRole("checkbox",{name:"Basin-0"+i,exact:true}).check();
+    }
+    const name="Combined "+Date.now();
+    await page.getByTestId("combine").locator("..").locator("input").fill(name);
+    await page.getByTestId("combine").click();
+    await page.getByRole("button",{name:new RegExp(name+" · 1,000,000,000")}).click();
+  }else if(process.env.REOPEN){
     await page.getByRole("button",{name:"Import",exact:true}).first().click();
     await page.getByRole("button",{name:/100,000,000 ↗/}).first().click();
   }else await input.setInputFiles(process.env.MODEL_PATH || "Basin100M.parquet");
   const count=page.getByTestId("large-count");
-  await count.getByText(/8192 \/ 100000000$/).waitFor();
+  await count.getByText(new RegExp("8192 / "+100000000*scale+"$")).waitFor();
   const panel=page.getByTestId("block-report");
-  assert.match(await panel.innerText(),/31,250,000,000 t/);
+  const verifyMass=async n=>assert.ok((await panel.innerText()).includes((n*scale).toLocaleString("en")+" t"));
+  await verifyMass(31250000000);
   console.log("ready",Date.now()-t);
   await page.route("https://server.arcgisonline.com/**",route=>route.abort());
   await page.getByText("CesiumJS 3D",{exact:true}).click();
-  const check=async n=>page.waitForFunction(n=>document.querySelector('[data-testid="geo-count"]')?.textContent.endsWith("8192 / "+n),n);
+  const check=async n=>page.waitForFunction(n=>document.querySelector('[data-testid="geo-count"]')?.textContent.endsWith("8192 / "+n),n*scale);
   await check(100000000);
   console.log("map",Date.now()-t);
   const bar=page.getByTestId("schedule");
@@ -40,10 +51,10 @@ try {
   await check(10000000);console.log("period",Date.now()-t);
   await bar.locator('[aria-label="4D"]').selectOption("cumulative");
   await check(20000000);console.log("cumulative",Date.now()-t);
-  assert.match(await panel.innerText(),/6,250,000,000 t/);
+  await verifyMass(6250000000);
   await bar.locator('[aria-label="4D"]').selectOption("remaining");
   await check(80000000);
-  assert.match(await panel.innerText(),/25,000,000,000 t/);
+  await verifyMass(25000000000);
   assert.deepEqual(errors,[]);
   console.log("PASS",Date.now()-t,"JS heap bytes",await page.evaluate(()=>performance.memory.usedJSHeapSize));
 }finally{await browser.close()}

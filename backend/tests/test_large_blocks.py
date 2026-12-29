@@ -67,3 +67,58 @@ def test_csv_dates_and_cleanup(client):
     selection=client.post(api+"/"+r.json()["id"]+"/query",json={}).json()
     assert selection["summary"]["volumeM3"]==125
     assert selection["summary"]["tonnage"] is None
+
+
+def test_assembly_disjoint_parts_and_pruning(client):
+    def upload(x, stage, density=2):
+        header="X,Y,Z,DX,DY,DZ,Density,Stage,Cu\n"
+        data=f"{x},1,1,2,1,1,{density},{stage},{stage if isinstance(stage,int) else 1}\n"
+        res=client.post(api+"?fmt=csv",content=header+data)
+        assert res.status_code==200
+        return res.json()["id"]
+
+    a=upload(10,2)
+    b=upload(12,10,3)
+    c=upload(11,1)
+    def combine(*ids):
+        return client.post(api+"/combine",json={"name":"joined","ids":ids})
+    assert combine(a,a).status_code==422
+    assert combine(a,c).status_code==422
+    assert combine(a,upload(20,"2025 Q1")).status_code==422
+    joined=combine(a,b).json()
+    assert joined["total"]==2 and joined["periods"]==["2","10"]
+    assert combine(joined["id"],c).status_code==422
+    url=api+"/"+joined["id"]
+    assert client.delete(api+"/"+b).status_code==409
+
+    def query(**kwargs):
+        return client.post(url+"/query",json={"metal":"cu",**kwargs}).json()
+    assert query(window=[8,10,0,5])["summary"]["blockCount"]==1
+    assert not (directory()/b/"totals-v1-cu.json").exists()
+    full=query()
+    assert full["summary"]["tonnage"]==10
+    assert full["summary"]["averageGrade"]==pytest.approx(6.8)
+    assert sorted(r["rid"] for r in full["selected"])==[1,2]
+    assert query(stage="2",mode="remaining")["selected"][0]["rid"]==2
+    assert query(stage="2",mode="cumulative")["summary"]["tonnage"]==4
+    assert query(cutoff=11)["summary"]["blockCount"]==0
+    app.dependency_overrides[optional_principal]=lambda:{"id":"other"}
+    assert combine(a,b).status_code==404
+    assert client.post(url+"/query",json={}).status_code==404
+    app.dependency_overrides.pop(optional_principal)
+    assert client.delete(url).status_code==200
+    assert client.delete(api+"/"+b).status_code==200
+    assert client.get(api+"/"+a).status_code==200
+
+
+def test_cached_totals_survive_restart_and_missing_density(client,monkeypatch):
+    from app.large_blocks import totals
+    csv="x,y,z,dx,dy,dz,density,cu\n0,0,0,1,1,1,2,1\n2,0,0,1,1,1,,3\n"
+    key=client.post(api+"?fmt=csv",content=csv).json()["id"]
+    url=api+"/"+key+"/query"
+    first=client.post(url,json={"metal":"cu"}).json()
+    assert first["summary"]["tonnage"] is None
+    assert first["summary"]["averageGrade"] is None
+    totals.cache_clear()
+    monkeypatch.setattr("app.large_blocks.view",lambda *args:pytest.fail("unexpected full scan"))
+    assert client.post(url,json={"metal":"cu"}).json()==first
