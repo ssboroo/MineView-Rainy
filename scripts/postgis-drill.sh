@@ -16,11 +16,19 @@ export LOCAL_SIGNING_SECRET="$(secret)" DRILL_PASSWORD="$(secret)"
 work=$(mktemp -d)
 source_db="mineview_drill_$(secret | cut -c1-16)"
 target_db="${source_db}_restore"
+# CI runs the matching client binaries inside the database service.
+pg_tool(){
+  if [[ -n ${PG_SERVICE_ID:-} ]]; then
+    docker exec -i -e PGPASSWORD -e PGUSER -e PGHOST=127.0.0.1 -e PGPORT=5432 "$PG_SERVICE_ID" "$@"
+  else
+    "$@"
+  fi
+}
 created_source=no
 created_target=no
 cleanup(){
-  if [[ $created_target == yes ]]; then dropdb "$target_db"; fi
-  if [[ $created_source == yes ]]; then dropdb "$source_db"; fi
+  if [[ $created_target == yes ]]; then pg_tool dropdb "$target_db"; fi
+  if [[ $created_source == yes ]]; then pg_tool dropdb "$source_db"; fi
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -29,17 +37,17 @@ set_url(){
 print(URL.create("postgresql+psycopg",username=os.environ["PGUSER"],password=os.environ["PGPASSWORD"],host="127.0.0.1",port=int(os.environ["PGPORT"]),database=sys.argv[1]).render_as_string(hide_password=False))' "$1")
   export DATABASE_URL
 }
-createdb "$source_db"
+pg_tool createdb "$source_db"
 created_source=yes
 set_url "$source_db"
 export LOCAL_DATA_DIR="$work/data"
 python scripts/check_production.py
 # App process is stopped before taking both snapshots.
-pg_dump --format=custom --file="$work/db.dump" "$source_db"
+pg_tool pg_dump --format=custom "$source_db" >"$work/db.dump"
 tar -C "$work/data" -cf "$work/files.tar" .
-createdb "$target_db"
+pg_tool createdb "$target_db"
 created_target=yes
-pg_restore --exit-on-error --no-owner --dbname="$target_db" "$work/db.dump"
+pg_tool pg_restore --exit-on-error --no-owner --dbname="$target_db" <"$work/db.dump"
 mkdir "$work/restored"
 tar -C "$work/restored" -xf "$work/files.tar"
 set_url "$target_db"
