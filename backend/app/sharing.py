@@ -120,33 +120,39 @@ def assert_share_access(record: dict[str, Any], passcode: str | None, count_view
     if max_views is not None and int(record.get("views") or 0) >= int(max_views):
         raise HTTPException(status_code=410, detail="Share view limit reached")
     if count_view:
-        record["views"] = int(record.get("views") or 0) + 1
-        get_store().put("share", record["id"], record)
+        with get_store().edit_share(record["id"]) as latest:
+            if not latest:
+                raise HTTPException(404,"Share not found")
+            check_live(latest)
+            if latest.get("token") != record.get("token"):
+                raise HTTPException(410,"Share changed")
+            limit=latest.get("maxViews")
+            if limit is not None and latest["views"]>=int(limit):
+                raise HTTPException(410,"Share view limit reached")
+            latest["views"]+=1
+            record.update(latest)
         _event(record["id"], "view", {"views": record["views"]})
 
 
+def _change_token(share_id: str, revoked: bool) -> dict[str, Any]:
+    with get_store().edit_share(share_id) as record:
+        if not record:
+            raise HTTPException(404,"Share not found")
+        record["revoked"]=revoked
+        record["token"]=secrets.token_urlsafe(12)
+    _event(share_id,"revoke" if revoked else "rotate")
+    public=public_share(record)
+    if not revoked:
+        public["token"]=record["token"]
+    return public
+
+
 def revoke_share(share_id: str) -> dict[str, Any]:
-    record = get_store().get("share", share_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Share not found")
-    record["revoked"] = True
-    record["token"] = secrets.token_urlsafe(12)
-    get_store().put("share", share_id, record)
-    _event(share_id, "revoke")
-    return public_share(record)
+    return _change_token(share_id,True)
 
 
 def rotate_share(share_id: str) -> dict[str, Any]:
-    record = get_store().get("share", share_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Share not found")
-    record["token"] = secrets.token_urlsafe(12)
-    record["revoked"] = False
-    get_store().put("share", share_id, record)
-    _event(share_id, "rotate")
-    public = public_share(record)
-    public["token"] = record["token"]
-    return public
+    return _change_token(share_id,False)
 
 
 def share_analytics(share_id: str) -> dict[str, Any]:

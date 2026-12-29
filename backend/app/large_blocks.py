@@ -1,4 +1,5 @@
 """Disk-backed block models. One bounded ingest and one analytical scan per worker."""
+import asyncio
 import json
 import re
 import shutil
@@ -21,6 +22,31 @@ from .config import get_settings
 router = APIRouter(prefix="/api/v1/large-blocks")
 INGEST = BoundedSemaphore(1)
 SCAN = BoundedSemaphore(1)
+ADMISSION = BoundedSemaphore(5)
+
+
+@contextmanager
+def scan_slot():
+    # At most one active and four waiting. Leave the thread pool available for other APIs.
+    if not ADMISSION.acquire(False):
+        raise HTTPException(429,"Model queue full",headers={"Retry-After":"2"})
+    try:
+        if not SCAN.acquire(timeout=15):
+            raise HTTPException(503,"Model busy",headers={"Retry-After":"5"})
+        try:
+            yield
+        finally:
+            SCAN.release()
+    finally:
+        ADMISSION.release()
+
+
+def reserve_space(folder,additional):
+    if shutil.disk_usage(folder).free < get_settings().min_free_bytes+additional:
+        raise HTTPException(507,"Insufficient free space")
+
+
+
 CAP = 8192
 LIMIT = 16 * 1024**3
 METALS = ("cu", "au", "fe")
@@ -292,7 +318,7 @@ def combine(parts):
 
 @router.post("/combine")
 def assemble(body:Assembly,principal:dict=Depends(optional_principal)):
-    with SCAN:
+    with scan_slot():
         parts=[owned(key,principal)[1] for key in body.ids]
         try:
             info=combine(parts)
@@ -318,14 +344,23 @@ async def upload(request: Request, fmt: Literal["parquet","csv"], name:str="bloc
     folder=directory()/uuid.uuid4().hex
     try:
         folder.mkdir(parents=True)
+        length=request.headers.get("content-length","")
+        if length.isdigit() and int(length)>LIMIT:
+            raise HTTPException(413,"16 GiB maximum")
+        reserve_space(folder,int(length) if length.isdigit() else 0)
         size=0
+        check_at=0
         with (folder/"upload").open("wb") as out:
             async for chunk in request.stream():
                 size+=len(chunk)
                 if size>LIMIT:
                     raise HTTPException(413,"16 GiB maximum")
+                if size>=check_at:
+                    reserve_space(folder,len(chunk))
+                    check_at=size+16*1024**2
                 if chunk:
                     await run_in_threadpool(out.write,chunk)
+        reserve_space(folder,0)
         return await run_in_threadpool(prepare,folder,fmt,principal["id"],name)
     except BaseException as exc:
         shutil.rmtree(folder,ignore_errors=True)
@@ -368,9 +403,38 @@ def owned(key,principal):
     raise HTTPException(404,"Model not found")
 
 
+# Wait asynchronously so a burst does not exhaust Starlette's shared thread pool.
+PENDING=BoundedSemaphore(32)
+
+
 @router.post("/{key}/query")
+async def handle_selection(key:str,body:Selection,request:Request,
+                           principal:dict=Depends(optional_principal)):
+    if not PENDING.acquire(False):
+        raise HTTPException(429,"Model queue full",headers={"Retry-After":"2"})
+    try:
+        loop=asyncio.get_running_loop()
+        state=request.app.state
+        if getattr(state,"scan_loop",None) is not loop:
+            state.scan_loop=loop
+            state.scan_slots=asyncio.Semaphore(1)
+        slots=state.scan_slots
+        try:
+            await asyncio.wait_for(slots.acquire(),timeout=15)
+        except asyncio.TimeoutError:
+            raise HTTPException(503,"Model busy",headers={"Retry-After":"5"}) from None
+        try:
+            if await request.is_disconnected():
+                raise HTTPException(499,"Request cancelled")
+            return await run_in_threadpool(select,key,body,principal)
+        finally:
+            slots.release()
+    finally:
+        PENDING.release()
+
+
 def select(key:str,body:Selection,principal:dict=Depends(optional_principal)):
-    with SCAN:
+    with scan_slot():
         folder,info=owned(key,principal)
         try:
             return query(folder,info,body)
@@ -380,7 +444,7 @@ def select(key:str,body:Selection,principal:dict=Depends(optional_principal)):
 
 @router.delete("/{key}")
 def remove(key:str,principal:dict=Depends(optional_principal)):
-    with SCAN:
+    with scan_slot():
         folder,_=owned(key,principal)
         for path in directory().glob("*/meta.json"):
             meta=json.loads(path.read_text())

@@ -1,5 +1,6 @@
 services:
   postgis:
+    restart: unless-stopped
     image: postgis/postgis:16-3.4
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mineview}
@@ -16,7 +17,10 @@ services:
   app:
     restart: unless-stopped
     build: .
+    init: true
+    stop_grace_period: 2m
     environment:
+      MIN_FREE_BYTES: ${MIN_FREE_BYTES:-1073741824}
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
       MINEVIEW_PRODUCTION: "true"
       MINEVIEW_REQUIRE_AUTH: "true"
@@ -33,6 +37,7 @@ services:
       - "127.0.0.1:8000:8000"
     depends_on:
       postgis:
+    restart: unless-stopped
         condition: service_healthy
     volumes:
       - app_data:/app/backend/data

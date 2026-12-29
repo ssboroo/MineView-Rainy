@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import Field
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
     bootstrap_api_key: str = ""
     rate_limit_per_minute: int = 600
+    min_free_bytes: int = Field(default=1024**3,ge=0)
     max_upload_bytes: int = 64 * 1024 * 1024
     mineview_license_key: str = ""
     mineview_license_secret: str = "mineview-license-dev"
