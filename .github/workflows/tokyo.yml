@@ -1,0 +1,44 @@
+name: Tokyo release
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: mineview-tokyo
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: tokyo
+    timeout-minutes: 35
+    env:
+      AWS_REGION: ap-northeast-1
+      INSTANCE: ${{ vars.MINEVIEW_INSTANCE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend test
+          node scripts/copy-cesium.mjs
+          npm --prefix frontend run build
+      - name: Release API over SSM
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          set -eu
+          id=$(aws ssm send-command --document-name AWS-RunShellScript --instance-ids "$INSTANCE" --parameters "commands=['bash /opt/mineview/release.sh $GITHUB_SHA']" --query Command.CommandId --output text)
+          for i in {1..120}; do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text)
+            case "$status" in Success) break;; Pending|InProgress|Delayed) continue;; *) exit 1;; esac
+          done
+          test "$status" = Success
+          curl -fsS https://mv-origin.rainy.studio/api/v1/ready
+      - name: Publish Cloudflare Pages
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 pages deploy frontend/dist --project-name mineview-rainy --branch main

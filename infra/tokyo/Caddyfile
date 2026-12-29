@@ -1,0 +1,4 @@
+mv-origin.rainy.studio {
+  reverse_proxy /api/* api:8000
+  respond 404
+}

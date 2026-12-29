@@ -1,0 +1,42 @@
+name: mineview
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      POSTGRES_USER: mineview
+      POSTGRES_DB: mineview
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U mineview -d mineview"]
+      interval: 5s
+      retries: 30
+  api:
+    image: mineview:live
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql+psycopg://mineview:${DB_PASSWORD:?}@db:5432/mineview
+      MINEVIEW_PRODUCTION: "true"
+      MINEVIEW_REQUIRE_AUTH: "true"
+      SERVE_FRONTEND: "false"
+      MINEVIEW_JWT_SECRET: ${JWT:?}
+      LOCAL_SIGNING_SECRET: ${SIGNING:?}
+      MINEVIEW_LICENSE_SECRET: ${LICENSE_SECRET:?}
+      PUBLIC_BASE_URL: https://app.mineview.rainy.studio
+      CORS_ORIGINS: https://app.mineview.rainy.studio
+      STORAGE_PROVIDER: s3
+      AWS_REGION: ap-northeast-1
+      AWS_S3_BUCKET: ${BUCKET:?}
+    volumes: [models:/app/backend/data]
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80","443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro","certs:/data"]
+volumes:
+  db:
+  models:
+  certs:
