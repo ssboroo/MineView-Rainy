@@ -9,7 +9,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
-import { csvToObject, parseCsv } from "./csv";
+import {drillGroup} from "./drill";
+import { csvToObject, parseCsv, detectCsv, type CsvTable } from "./csv";
 import { parseDxf } from "./dxf";
 import { parseDxfWithLibrary } from "./dxfParser";
 import { parseLasFile } from "./las";
@@ -137,4 +138,27 @@ export function storedToFile(stored: { name: string; mime: string; data: string 
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return new File([bytes], stored.name, { type: stored.mime });
+}
+
+export async function loadBatch(files: File[]) {
+  const batch=[];
+  const drill:CsvTable[]=[];
+  const names:string[]=[];
+  for(const file of files){
+    if(/\.(csv|dat|tsv)$/i.test(file.name)){
+      const table=parseCsv(await file.text());
+      const mapping=detectCsv(table);
+      if(["collars","survey","intervals"].includes(mapping.kind)){
+        drill.push(table);names.push(file.name);continue;
+      }
+      batch.push({file,loaded:{group:csvToObject(table,mapping),layerName:file.name}});
+    }else batch.push({file,loaded:await loadUserFile(file)});
+  }
+  if(drill.length){
+    const name=names.join(" + ");
+    const group=drillGroup(drill);
+    group.userData.drill=true;
+    batch.push({file:{name},loaded:{group,layerName:name}});
+  }
+  return batch;
 }

@@ -9,6 +9,10 @@ import secrets
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+import hmac
+import shutil
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .analytics import get_analytics
 from .block_export import router as block_export_router
+from .volumes import router as volume_router
 from .ai_assistant import ask as ai_ask, session_history, validate_sql
 from .geology import classify_resources, composite_drillholes, idw_estimate, nsr_cutoff, ordinary_kriging, swath_plots
 from .importers import parse_dxf_bytes, parse_las_bytes, parse_omf_bytes, public_report, validate_bytes
@@ -30,7 +35,7 @@ from .projects import delete_dataset, delete_project, get_project, list_datasets
 from .schemas import AiQueryRequest, ApiKeyRequest, LicenseActivateRequest, LicenseResponse, QueryRequest, ShareRequest
 from .sharing import assert_share_access as share_assert
 from .sharing import create_share as persist_share_record
-from .sharing import public_share, revoke_share, rotate_share, share_analytics
+from .sharing import check_live, public_share, revoke_share, rotate_share, share_analytics
 from .arrow_io import compressed_arrow_response
 from .audit import ROLES, list_audit, record_audit
 from .auth import create_api_key, hash_secret, login_user, optional_principal, register_user, require_api_key, require_role
@@ -46,6 +51,7 @@ settings = get_settings()
 validate_production(settings)
 app = FastAPI(title="MineView Rainy API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
 app.include_router(block_export_router)
+app.include_router(volume_router)
 _cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
@@ -541,9 +547,9 @@ def ai_sql(body: dict) -> dict:
     return execute_sql(sql)
 
 
-def persist_share(body: ShareRequest | dict) -> dict:
+def persist_share(body: ShareRequest | dict, assets=None) -> dict:
     data = body.model_dump() if isinstance(body, ShareRequest) else body
-    record = persist_share_record(data)
+    record = persist_share_record(data, assets)
     record_audit("share.create", "ui", {"id": record["id"], "role": record["role"]})
     return record
 
@@ -554,13 +560,65 @@ def create_share_legacy(body: ShareRequest) -> dict:
     return {"id": record["id"], "createdAt": record["createdAt"]}
 
 
-@app.get("/api/shares/{share_id}")
-def get_share_legacy(share_id: str, passcode: str | None = None, x_share_passcode: str | None = Header(default=None)) -> dict:
+def recipient_record(share_id, principal):
     record = get_store().get("share", share_id)
     if not record:
-        raise HTTPException(status_code=404, detail="Share not found")
-    assert_share_access(record, passcode or x_share_passcode)
+        raise HTTPException(404, "Share not found")
+    target = record.get("recipient")
+    if (target or principal.get("role") == "external") and (
+        not target or principal.get("kind") != "jwt" or target != principal.get("email")
+    ):
+        raise HTTPException(403, "Recipient account required")
+    return record
+
+
+def download_ticket(record, principal, deadline):
+    message = f"{record['id']}:{principal['id']}:{deadline}".encode()
+    return hmac.digest(record["downloadKey"].encode(), record["token"].encode()+message, "sha256").hex()
+
+
+@app.post("/api/v1/shares/files")
+def upload_share(metadata: str = Form(...), files: list[UploadFile] = File(...)):
+    try:
+        body = ShareRequest.model_validate_json(metadata)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid share metadata") from exc
+    if len(files)>64 or sum(f.size or 0 for f in files)>512*1024**2:
+        raise HTTPException(413, "Maximum 64 files and 512 MiB")
+    root = Path(settings.local_data_dir)/"share-files"
+    root.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=root))
+    items = []
+    try:
+        for i, f in enumerate(files):
+            with (folder/str(i)).open("xb") as dest:
+                shutil.copyfileobj(f.file, dest, length=1024**2)
+            items.append({"name": Path(f.filename or "model").name, "size": f.size})
+        record = persist_share(body, {"folder":folder.name,"items":items})
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return share_public(record)
+
+
+@app.get("/api/v1/shares/{share_id}/files/{index}")
+def download_share(share_id: str, index: int, principal: dict = Depends(optional_principal),
+                   x_share_ticket: str = Header(default="")):
+    record = recipient_record(share_id, principal)
+    check_live(record)
+    deadline, _, signature = x_share_ticket.partition(".")
+    if (not deadline.isascii() or not deadline.isdigit() or len(deadline)>12 or
+        int(deadline)<=time.time() or not signature.isascii() or
+        not hmac.compare_digest(signature, download_ticket(record, principal, deadline))):
+        raise HTTPException(403, "Open the share again")
+    assets = record.get("assets")
+    if not assets or not 0<=index<len(assets["items"]):
+        raise HTTPException(404, "No such file")
+    path = Path(settings.local_data_dir)/"share-files"/assets["folder"]/str(index)
+    if not path.is_file():
+        raise HTTPException(410, "File unavailable")
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={"Cache-Control":"private, no-store","Content-Disposition":"attachment"})
 
 
 @app.post("/api/v1/shares")
@@ -569,13 +627,20 @@ def create_share(body: ShareRequest) -> dict:
     return share_public(record)
 
 
+@app.get("/api/shares/{share_id}")
 @app.get("/api/v1/shares/{share_id}")
-def get_share(share_id: str, passcode: str | None = None, x_share_passcode: str | None = Header(default=None)) -> dict:
-    record = get_store().get("share", share_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Share not found")
+def get_share(share_id: str, response: Response, passcode: str | None = None,
+              x_share_passcode: str | None = Header(default=None),
+              principal: dict = Depends(optional_principal)) -> dict:
+    record = recipient_record(share_id, principal)
     assert_share_access(record, passcode or x_share_passcode)
-    return share_public(record)
+    response.headers["Cache-Control"] = "private, no-store"
+    public = share_public(record)
+    if record.get("assets"):
+        deadline = str(int(time.time())+900)
+        public["files"] = record["assets"]["items"]
+        public["ticket"] = deadline+"."+download_ticket(record, principal, deadline)
+    return public
 
 
 @app.post("/api/v1/shares/{share_id}/revoke")

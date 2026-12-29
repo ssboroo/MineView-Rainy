@@ -1,23 +1,18 @@
+import {drillGroup} from "./drill";
 import type { ImportedBlock } from "../importedBlocks";
 import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
-  CylinderGeometry,
   Group,
   InstancedMesh,
-  Line,
-  LineBasicMaterial,
   Matrix4,
-  Mesh,
   MeshStandardMaterial,
   Points,
   PointsMaterial,
-  SphereGeometry,
-  Vector3,
 } from "three";
-import { lithologyColor, rampColor } from "../colors";
+import { rampColor } from "../colors";
 
 export interface CsvTable {
   headers: string[];
@@ -74,7 +69,7 @@ function num(row: string[], i: number): number {
   return value ? Number(value.replace(",", ".")) : NaN;
 }
 
-export type CsvKind = "points" | "blocks" | "collars" | "intervals" | "unknown";
+export type CsvKind = "points" | "blocks" | "collars" | "survey" | "intervals" | "unknown";
 
 export interface CsvMapping {
   kind: CsvKind;
@@ -97,7 +92,7 @@ export function detectCsv(table: CsvTable): CsvMapping {
   const y = findCol(h, ["y", "northing", "north", "yc", "ycentre", "ymorig"]);
   const z = findCol(h, ["z", "elevation", "elev", "rl", "zc", "zcentre", "zmorig"]);
   const grade = findCol(h, ["cu", "au", "grade", "ag", "zn", "pb", "cut", "gpt"]);
-  const hole = findCol(h, ["hole", "holeid", "bhid", "dhid", "id"]);
+  const hole = findCol(h, ["hole", "holeid", "bhid", "dhid", "id","drillholeid"]);
   const from = findCol(h, ["from", "depthfrom", "fromm"]);
   const to = findCol(h, ["to", "depthto", "tom"]);
   const lith = findCol(h, ["lith", "lithology", "rock", "code"]);
@@ -107,6 +102,7 @@ export function detectCsv(table: CsvTable): CsvMapping {
 
   let kind: CsvKind = "unknown";
   if (hole >= 0 && from >= 0 && to >= 0) kind = "intervals";
+  else if (hole >= 0 && x < 0 && findCol(h,["az","azm","azi","azimuth","bearing","dip","md","at","depth"])>=0) kind="survey";
   else if (x >= 0 && y >= 0 && z >= 0 && dx >= 0 && dy >= 0 && dz >= 0) kind = "blocks";
   else if (hole >= 0 && x >= 0 && y >= 0 && z >= 0 && from < 0) kind = "collars";
   else if (x >= 0 && y >= 0 && z >= 0 && (dx >= 0 || grade >= 0) && table.rows.length > 0 && dx >= 0)
@@ -197,69 +193,5 @@ export function csvToObject(table: CsvTable, mapping = detectCsv(table)): Group 
     return group;
   }
 
-  const holes = new Map<string, { collar?: Vector3; intervals: Array<{ from: number; to: number; g: number; lith: string }> }>();
-  if (mapping.kind === "collars") {
-    for (const row of table.rows) {
-      const id = row[mapping.hole] || `H${holes.size + 1}`;
-      const x = num(row, mapping.x);
-      const y = num(row, mapping.y);
-      const z = num(row, mapping.z);
-      if (![x, y, z].every(Number.isFinite)) continue;
-      holes.set(id, { collar: new Vector3(x, y, z), intervals: [] });
-    }
-  } else {
-    for (const row of table.rows) {
-      const id = row[mapping.hole] || "H1";
-      const entry = holes.get(id) ?? { intervals: [] };
-      entry.intervals.push({
-        from: num(row, mapping.from),
-        to: num(row, mapping.to),
-        g: Number.isFinite(num(row, mapping.grade)) ? num(row, mapping.grade) : 0,
-        lith: mapping.lith >= 0 ? row[mapping.lith] : "default",
-      });
-      if (!entry.collar && mapping.x >= 0) {
-        const x = num(row, mapping.x);
-        const y = num(row, mapping.y);
-        const z = num(row, mapping.z);
-        if ([x, y, z].every(Number.isFinite)) entry.collar = new Vector3(x, y, z);
-      }
-      holes.set(id, entry);
-    }
-  }
-
-  const collarGeo = new SphereGeometry(2, 10, 8);
-  const collarMat = new MeshStandardMaterial({ color: "#f8fafc" });
-  const intervalGeo = new CylinderGeometry(1, 1, 1, 8);
-  intervalGeo.rotateX(Math.PI / 2);
-  let auto = 0;
-  for (const [id, hole] of holes) {
-    const collar = hole.collar ?? new Vector3(auto * 20, 0, 0);
-    auto += 1;
-    const marker = new Mesh(collarGeo, collarMat);
-    marker.position.copy(collar);
-    marker.userData = { layerId: "csv-drill", holeId: id, kind: "collar" };
-    group.add(marker);
-    const maxDepth = hole.intervals.reduce((m, iv) => Math.max(m, iv.to), 80);
-    const toe = collar.clone().add(new Vector3(0, 0, -maxDepth));
-    group.add(
-      new Line(new BufferGeometry().setFromPoints([collar, toe]), new LineBasicMaterial({ color: "#94a3b8" })),
-    );
-    for (const iv of hole.intervals) {
-      if (!Number.isFinite(iv.from) || !Number.isFinite(iv.to)) continue;
-      const a = collar.clone().add(new Vector3(0, 0, -iv.from));
-      const b = collar.clone().add(new Vector3(0, 0, -iv.to));
-      const seg = new Mesh(
-        intervalGeo,
-        new MeshStandardMaterial({
-          color: iv.lith && iv.lith !== "default" ? lithologyColor(iv.lith) : rampColor(Math.min(1, iv.g)),
-        }),
-      );
-      seg.position.copy(a.clone().add(b).multiplyScalar(0.5));
-      seg.scale.set(1, 1, a.distanceTo(b));
-      seg.lookAt(b);
-      seg.userData = { layerId: "csv-drill", holeId: id, kind: "interval", cu: iv.g, lithology: iv.lith, from: iv.from, to: iv.to };
-      group.add(seg);
-    }
-  }
-  return group;
+  return drillGroup([table]);
 }

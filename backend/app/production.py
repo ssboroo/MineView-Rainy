@@ -1,4 +1,5 @@
 """Single-organization production deployment policy."""
+import re
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
@@ -52,5 +53,13 @@ def authorize(request: Request, config: Settings) -> None:
     principal = current_principal(authorization, key)
     if not principal:
         raise HTTPException(401, "Authentication required")
+    converter = method == "POST" and path == "/api/v1/import/omf"
+    if principal.get("role") == "external":
+        if converter or (method == "GET" and (path == "/api/v1/auth/me" or
+            re.fullmatch(r"/api/(?:v1/)?shares/[A-Za-z0-9_-]+(?:/files/[0-9]+)?", path))):
+            return
+        raise HTTPException(403, "Recipient account only")
+    if converter:
+        role = "viewer"
     if ROLE_RANK.get(principal.get("role"), 0) < ROLE_RANK[role]:
         raise HTTPException(403, "Insufficient role")

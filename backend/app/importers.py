@@ -117,6 +117,10 @@ def parse_dxf_bytes(data: bytes) -> dict[str, Any]:
 def parse_omf_bytes(data: bytes) -> dict[str, Any]:
     reader = omf.OMFReader(io.BytesIO(data))
     project = reader.get_project()
+    units = str(project.units or "").strip().lower()
+    if units not in {"","m","meter","meters","metre","metres","ft","feet","foot"}:
+        raise ValueError(f"Unsupported OMF length unit: {units}")
+    scale = 0.3048 if units in {"ft","feet","foot"} else 1.
     surfaces = []
     points = []
     lines = []
@@ -124,19 +128,29 @@ def parse_omf_bytes(data: bytes) -> dict[str, Any]:
     for element in project.elements:
         geom = element.geometry
         name = element.name
+        offset = np.asarray(project.origin,dtype=float)+np.asarray(geom.origin,dtype=float)
         if isinstance(element, omf.SurfaceElement):
-            verts = np.asarray(geom.vertices, dtype=float).reshape(-1, 3)
+            verts = (np.asarray(geom.vertices, dtype=float).reshape(-1, 3)+offset)*scale
             tris = np.asarray(geom.triangles, dtype=int).reshape(-1, 3)
             surfaces.append({"name": name, "vertices": verts.tolist(), "triangles": tris.tolist()})
         elif isinstance(element, omf.PointSetElement):
-            verts = np.asarray(geom.vertices, dtype=float).reshape(-1, 3)
+            verts = (np.asarray(geom.vertices, dtype=float).reshape(-1, 3)+offset)*scale
             points.append({"name": name, "vertices": verts.tolist()})
         elif isinstance(element, omf.LineSetElement):
-            verts = np.asarray(geom.vertices, dtype=float).reshape(-1, 3)
+            verts = (np.asarray(geom.vertices, dtype=float).reshape(-1, 3)+offset)*scale
             segs = np.asarray(geom.segments, dtype=int).reshape(-1, 2)
             lines.append({"name": name, "vertices": verts.tolist(), "segments": segs.tolist()})
         elif isinstance(element, omf.VolumeElement):
-            volumes.append({"name": name, "kind": "volume"})
+            axes = np.asarray([geom.axis_u,geom.axis_v,geom.axis_w],dtype=float)
+            tensors = [np.asarray(t,dtype=float)*scale for t in (geom.tensor_u,geom.tensor_v,geom.tensor_w)]
+            if not np.allclose(axes@axes.T,np.eye(3),atol=1e-6) or not np.isfinite(offset).all():
+                raise ValueError("Invalid volume origin or axes")
+            if any(not len(t) or not np.isfinite(t).all() or np.any(t<=0) for t in tensors):
+                raise ValueError("Expected positive cell dimensions")
+            volumes.append({"name":name,"kind":"volume","origin":(offset*scale).tolist(),
+                            "axes":axes.tolist(),"widths":[t.tolist() for t in tensors],
+                            "cellCount":int(geom.num_cells),
+                            "volumeM3":float(np.prod([t.sum() for t in tensors]))})
     return {
         "format": "omf",
         "name": project.name,
@@ -380,7 +394,7 @@ def validate_bytes(filename: str, data: bytes, mapping: dict[str, str] | None = 
             return {
                 "format": "omf",
                 "kind": "omf",
-                "rowCount": len(parsed.get("surfaces") or []) + len(parsed.get("pointSets") or []),
+                "rowCount": len(parsed["surfaces"])+len(parsed["pointSets"])+len(parsed["lineSets"])+sum(v["cellCount"] for v in parsed["volumes"]),
                 "vertexCount": verts,
                 "bbox": None,
                 "crs": None,

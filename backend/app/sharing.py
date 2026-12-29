@@ -66,11 +66,14 @@ def public_share(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def create_share(body: dict[str, Any]) -> dict[str, Any]:
+def create_share(body: dict[str, Any], assets=None) -> dict[str, Any]:
     share_id = secrets.token_urlsafe(8)
     role_in = body.get("role") or "viewer"
     record = {
         "id": share_id,
+        "assets": assets,
+        "downloadKey": secrets.token_hex(32),
+        "recipient": (body.get("recipientEmail") or "").strip().lower(),
         "createdAt": utcnow().isoformat(),
         "expiresAt": parse_expiry(body.get("expiresAt") or body.get("expires")),
         "viewOnly": bool(body.get("viewOnly", True)),
@@ -78,7 +81,7 @@ def create_share(body: dict[str, Any]) -> dict[str, Any]:
         "legacyRole": role_in,
         "passcodeHash": hash_passcode(body["passcode"]) if body.get("passcode") else None,
         "lang": body.get("lang") or "mn",
-        "payload": body.get("payload") or body,
+        "payload": body.get("payload", {}),
         "maxViews": body.get("maxViews") or body.get("max_views"),
         "views": 0,
         "watermark": body.get("watermark"),
@@ -100,12 +103,16 @@ def _event(share_id: str, event: str, meta: dict | None = None) -> None:
     get_store().put("share_event", entry["id"], entry)
 
 
-def assert_share_access(record: dict[str, Any], passcode: str | None, count_view: bool = True) -> None:
+def check_live(record):
     if record.get("revoked"):
         raise HTTPException(status_code=410, detail="Share link revoked")
     expires = record.get("expiresAt")
     if expires and datetime.fromisoformat(expires) < utcnow():
         raise HTTPException(status_code=410, detail="Share link expired")
+
+
+def assert_share_access(record: dict[str, Any], passcode: str | None, count_view: bool = True) -> None:
+    check_live(record)
     expected = record.get("passcodeHash")
     if expected and not verify_passcode(passcode or "", expected):
         raise HTTPException(status_code=401, detail="Passcode required")
