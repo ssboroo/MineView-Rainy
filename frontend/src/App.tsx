@@ -1,3 +1,4 @@
+import { Mark } from "./Brand";
 import {displaySelection,fetchSelection} from "./viewer/largeBlocks";
 import {SavedModels} from "./components/SavedModels";
 import {Schedule} from "./components/Schedule";
@@ -697,7 +698,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     {LANGS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
   </select>;
   const logo = <a className="brand" href="mailto:business@rainy.studio" title="Rainy Studio · business@rainy.studio">
-    <img src="/favicon.svg" alt="" width="34"/><span>MineView <em>Rainy</em><small>RAINY STUDIO</small></span>
+    <Mark/>
   </a>;
   const layerSwatch = (kind: LayerState["kind"]) => (
     kind === "blocks" ? "#f59e0b" : kind === "drillholes" ? "#22d3ee" : kind === "surface" ? "#34d399" : kind === "lines" ? "#fb923c" : kind === "points" ? "#a78bfa" : "#94a3b8"
@@ -952,7 +953,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </div>
 
         {quad && <section className="copilot">
-          <h2><Sparkles color="#ff701f"/>AI Copilot</h2>
+          <h2><Sparkles color="#D99460"/>AI Copilot</h2>
           <small>DEMO · {t(lang,"projectOpenPit")}</small>
           <div className="conversation">{aiLog.map((line,i)=><p key={i}>{line}</p>)}</div>
           <b>{legend.title}</b>

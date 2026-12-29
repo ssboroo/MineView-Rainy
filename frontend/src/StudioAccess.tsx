@@ -1,9 +1,10 @@
+import { Mark } from "./Brand";
 import { useEffect, useState } from "react";
 import App from "./App";
 import { detectLang, LANGS, persistLang, t } from "./i18n";
 import type { Lang } from "./types";
 
-export default function StudioAccess() {
+export default function StudioAccess({children}:{children?:React.ReactElement}) {
   const [mode,setMode] = useState<"loading"|"local"|"login"|"active"|"error">("loading");
   const [lang,setLang] = useState(detectLang);
   const [failed,setFailed] = useState(false);
@@ -22,7 +23,7 @@ export default function StudioAccess() {
     })().catch(()=>{if(active) setMode("error")});
     return ()=>{active=false};
   },[]);
-  if(mode==="local" || mode==="active") return <App privateStudio={mode==="active"}/>;
+  if(mode==="local" || mode==="active") return children ?? <App privateStudio={mode==="active"}/>;
   return <main className="grid h-screen place-items-center">
     <form className="grid w-full max-w-sm gap-4 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-8"
       onSubmit={async e=>{
@@ -35,7 +36,7 @@ export default function StudioAccess() {
           setFailed(true);
         } catch {setMode("error")}
       }}>
-      <div className="brand"><img src="/favicon.svg" width="34" alt=""/><span>MineView <em>Rainy</em><small>RAINY STUDIO</small></span></div>
+      <div className="brand"><Mark/></div>
       {mode==="loading" && t(lang,"loading")}
       {mode==="error" && <button type="button" onClick={()=>location.reload()}>{t(lang,"networkFailed")} · {t(lang,"recoverView")}</button>}
       {mode==="login" && <>
@@ -44,7 +45,7 @@ export default function StudioAccess() {
         </select>
         <input className="language max-w-full" type="email" autoComplete="username" name="email" placeholder="Email" required/>
         <input className="language max-w-full" type="password" autoComplete="current-password" name="password" placeholder={t(lang,"password")} required/>
-        <button className="rounded bg-orange-700 p-2 text-white">{t(lang,"login")}</button>
+        <button className="rounded bg-amber-500 p-2 text-black">{t(lang,"login")}</button>
         {failed && <span role="alert">{t(lang,"loginFailed")}</span>}
       </>}
       <a href="mailto:business@rainy.studio">business@rainy.studio</a>
