@@ -27,6 +27,7 @@ class SelectedBlock(BaseModel):
     cu: Grade | None
     au: Grade | None
     fe: Grade | None
+    stage: str | None = Field(default=None,max_length=32)
     lithology: str = Field(max_length=1024)
 
 
@@ -44,10 +45,11 @@ def encode_selection(data: bytes) -> bytes:
     except ValidationError as exc:
         raise HTTPException(422, "Expected up to 100000 valid block records") from exc
     sink = io.BytesIO()
-    with pq.ParquetWriter(sink, schema, compression="zstd") as writer:
+    output = schema.append(pa.field("stage",pa.string())) if any(r.stage is not None for r in rows) else schema
+    with pq.ParquetWriter(sink, output, compression="zstd") as writer:
         for start in range(0, len(rows), 8192):
             batch = [row.model_dump() for row in rows[start:start+8192]]
-            writer.write_table(pa.Table.from_pylist(batch, schema=schema))
+            writer.write_table(pa.Table.from_pylist(batch, schema=output))
     return sink.getvalue()
 
 

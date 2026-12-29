@@ -12,6 +12,11 @@ export const LANGS: Array<{ id: Lang; label: string }> = [
 ];
 
 const dict = {
+  focusXY:{mn:"Төвийн XY хүрээг шүүх",en:"Filter XY around target",fr:"Filtrer autour de la cible",de:"XY um Ziel filtern",pt:"Filtrar XY no alvo",es:"Filtrar XY en destino",ru:"Фильтр XY вокруг цели",zh:"筛选目标周围 XY"},
+  removeModel:{mn:"Устгах",en:"Delete",fr:"Supprimer",de:"Löschen",pt:"Excluir",es:"Eliminar",ru:"Удалить",zh:"删除"},
+  serverStore:{mn:"Том блок загварыг серверт хадгална",en:"Large block models saved on server",fr:"Modèles sur serveur",de:"Modelle auf dem Server",pt:"Modelos no servidor",es:"Modelos en servidor",ru:"Модели на сервере",zh:"模型保存在服务器上"},
+  sampled:{mn:"Түүвэр",en:"Sample",zh:"样本",fr:"Échantillon",es:"Muestra",pt:"Amostra",de:"Stichprobe",ru:"Выборка"},
+  localOnly:{mn:"Серверийн загвар · Хуваалцах боломжгүй",en:"Server model · Sharing unavailable",zh:"服务器模型 · 不可分享",fr:"Modèle serveur · Partage indisponible",es:"Modelo servidor · Sin compartir",pt:"Servidor · Sem partilha",de:"Servermodell · Keine Freigabe",ru:"Серверная модель · Без общего доступа"},
   period:{mn:"Тухайн үе",en:"Period",zh:"当期",fr:"Période",de:"Zeitraum",ru:"Период",pt:"Período",es:"Periodo"},
   cumulative:{mn:"Хуримтлагдсан",en:"Cumulative",zh:"累计",fr:"Cumul",de:"Kumuliert",ru:"Итого",pt:"Acumulado",es:"Acumulado"},
   remaining:{mn:"Үлдэгдэл",en:"Remaining",zh:"剩余",fr:"Restant",de:"Rest",ru:"Остаток",pt:"Restante",es:"Restante"},

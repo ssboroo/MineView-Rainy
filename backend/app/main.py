@@ -38,6 +38,7 @@ from .sharing import create_share as persist_share_record
 from .sharing import check_live, public_share, revoke_share, rotate_share, share_analytics
 from .arrow_io import compressed_arrow_response
 from .audit import ROLES, list_audit, record_audit
+from .large_blocks import router as large_blocks_router
 from .auth import create_api_key, hash_secret, login_user, optional_principal, register_user, require_api_key, require_role
 from .config import get_settings
 from .crs import CRS_CATALOG, get_crs
@@ -52,6 +53,7 @@ validate_production(settings)
 app = FastAPI(title="MineView Rainy API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/v1/openapi.json")
 app.include_router(block_export_router)
 app.include_router(volume_router)
+app.include_router(large_blocks_router)
 _cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,

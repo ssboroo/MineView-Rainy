@@ -33,3 +33,11 @@ test("north and south UTM central meridians, WGS84 and invalid inputs",()=>{
   expect(()=>projectBlocks([r],4326)).toThrow();
   expect(()=>projectBlocks([{...r,x:0}],32648)).toThrow();
 });
+
+test("map sampling avoids a fixed stride across cyclic mining periods",()=>{
+  const rows=Array.from({length:10},(_,i)=>({...src.rows[0],stage:String(i+1),x:500000+i}));
+  const model=Array.from({length:1000000},(_,i)=>rows[i%10]);
+  const samples=projectBlocks(model,32648);
+  expect(samples.length).toBe(50000);
+  expect(new Set(samples.map(s=>s.row.stage)).size).toBe(10);
+});
