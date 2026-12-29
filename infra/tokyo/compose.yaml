@@ -27,6 +27,7 @@ services:
       MINEVIEW_LICENSE_SECRET: ${LICENSE_SECRET:?}
       PUBLIC_BASE_URL: https://app.mineview.rainy.studio
       CORS_ORIGINS: https://app.mineview.rainy.studio
+      DEMO_TOPIC_ARN: ${DEMO_TOPIC_ARN:-}
       STORAGE_PROVIDER: s3
       AWS_REGION: ${DEPLOY_REGION:-ap-southeast-2}
       AWS_S3_BUCKET: ${BUCKET:?}
