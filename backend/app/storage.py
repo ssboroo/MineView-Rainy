@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
+import tempfile
+from fastapi import HTTPException
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
@@ -31,25 +33,40 @@ class LocalStorageAdapter:
         self.base = settings.public_base_url.rstrip("/")
 
     def _path(self, key: str) -> Path:
-        path = self.root / key
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if (not isinstance(key,str) or not key or "\x00" in key or "\\" in key
+                or any(part in ("",".","..") for part in key.split("/"))):
+            raise HTTPException(400,"Invalid object name")
+        path=(self.root/key).resolve()
+        if self.root.resolve() not in path.parents:
+            raise HTTPException(400,"Invalid object name")
         return path
 
+    @staticmethod
+    def _publish(path: Path, data: bytes) -> None:
+        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as file:
+            temp=Path(file.name)
+            try:
+                file.write(data)
+                file.close()
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+
     def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
-        path = self._path(key)
-        path.write_bytes(data)
-        path.with_suffix(path.suffix + ".ctype").write_text(content_type, encoding="utf-8")
+        path=self._path(key)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        self._publish(path,data)
+        self._publish(self._path(key+".ctype"),content_type.encode())
 
     def get_bytes(self, key: str) -> bytes | None:
-        path = self.root / key
-        if not path.exists():
-            return None
-        return path.read_bytes()
+        path=self._path(key)
+        return path.read_bytes() if path.is_file() else None
 
     def public_url(self, key: str) -> str:
         return f"{self.base}/api/v1/storage/objects/{quote(key)}"
 
     def _sign(self, method: str, key: str, expires: int) -> str:
+        self._path(key)
         exp = str(int(time.time()) + expires)
         sig = hmac.new(self.secret, f"{method}:{key}:{exp}".encode(), hashlib.sha256).hexdigest()
         return f"{exp}.{sig}"
@@ -59,7 +76,7 @@ class LocalStorageAdapter:
             exp, sig = token.split(".", 1)
         except ValueError:
             return False
-        if int(exp) < time.time():
+        if not token.isascii() or not exp.isdigit() or len(exp)>12 or int(exp) < time.time():
             return False
         expected = hmac.new(self.secret, f"{method}:{key}:{exp}".encode(), hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, sig)

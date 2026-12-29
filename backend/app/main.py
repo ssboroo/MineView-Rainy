@@ -7,12 +7,12 @@ import logging
 import re
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
+from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timedelta, timezone
 import hmac
 import shutil
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -63,52 +63,52 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Raw-Bytes", "X-Compressed-Bytes", "X-Row-Count", "Content-Encoding", "X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"],
 )
-app.add_middleware(RequestContextMiddleware)
 
-logger = logging.getLogger("mineview")
+
+
 logging.basicConfig(level=logging.INFO, format="%(message)s")
-_rate_hits: dict[str, deque[float]] = defaultdict(deque)
+_rate_hits: OrderedDict[str, deque[float]] = OrderedDict()
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 @app.middleware("http")
 async def production_middleware(request: Request, call_next):
-    started = time.perf_counter()
     path = request.url.path
-    if settings.mineview_production:
-        try:
-            authorize(request, settings)
-        except HTTPException as error:
-            return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+    remaining = settings.rate_limit_per_minute
+    response = None
     if path.startswith("/api/") and path not in {"/api/v1/health", "/api/health", "/api/v1/ready"}:
-        now = time.time()
-        bucket = _rate_hits[request.client.host if request.client else "unknown"]
-        while bucket and now - bucket[0] > 60:
+        now = time.monotonic()
+        host = request.client.host if request.client else "unknown"
+        bucket = _rate_hits.setdefault(host, deque())
+        _rate_hits.move_to_end(host)
+        if len(_rate_hits)>4096:
+            _rate_hits.popitem(last=False)
+        while bucket and now-bucket[0]>60:
             bucket.popleft()
-        remaining = max(0, settings.rate_limit_per_minute - len(bucket))
-        if len(bucket) >= settings.rate_limit_per_minute:
-            response = JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
-            response.headers["Retry-After"] = "60"
-            remaining = 0
+        if len(bucket)>=settings.rate_limit_per_minute:
+            response=JSONResponse({"detail":"Rate limit exceeded"}, status_code=429,
+                                   headers={"Retry-After":"60"})
         else:
             bucket.append(now)
-            remaining = max(0, settings.rate_limit_per_minute - len(bucket))
-            response = await call_next(request)
-    else:
-        remaining = settings.rate_limit_per_minute
-        response = await call_next(request)
+        remaining=max(0,settings.rate_limit_per_minute-len(bucket))
+    if response is None and settings.mineview_production:
+        try:
+            await run_in_threadpool(authorize,request,settings)
+        except HTTPException as error:
+            response=JSONResponse({"detail":error.detail},status_code=error.status_code)
+    if response is None:
+        response=await call_next(request)
+    if settings.mineview_production and path.startswith("/api/"):
+        response.headers["Cache-Control"]="private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["X-RateLimit-Limit"] = str(settings.rate_limit_per_minute)
     response.headers["X-RateLimit-Remaining"] = str(remaining)
-    logger.info(json.dumps({
-        "method": request.method,
-        "path": path,
-        "status": response.status_code,
-        "ms": round((time.perf_counter() - started) * 1000, 2),
-    }))
     return response
+
+
+app.add_middleware(RequestContextMiddleware)
 
 
 def sanitize_filename(name: str | None) -> str:
@@ -118,7 +118,7 @@ def sanitize_filename(name: str | None) -> str:
 
 async def read_upload(file: UploadFile) -> tuple[str, bytes]:
     filename = sanitize_filename(file.filename)
-    data = await file.read()
+    data = await file.read(settings.max_upload_bytes+1)
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     if len(data) > settings.max_upload_bytes:
@@ -191,6 +191,8 @@ def health() -> dict:
 @app.get("/api/v1/ready")
 def ready() -> dict:
     result = deep_ready(get_store(), get_analytics(), get_storage())
+    if settings.mineview_production:
+        result.pop("details",None)
     if not result["ok"]:
         raise HTTPException(status_code=503, detail=result)
     return result
@@ -326,7 +328,7 @@ async def upload_dataset(
     file: UploadFile = File(...),
     key: dict = Depends(require_api_key),
 ) -> dict:
-    data = await file.read()
+    data = await file.read(settings.max_upload_bytes+1)
     dataset_id = new_id()
     object_key = f"datasets/{project_id}/{dataset_id}-{file.filename}"
     get_storage().put_bytes(object_key, data, file.content_type or "application/octet-stream")
@@ -799,7 +801,12 @@ async def local_upload(request: Request, key: str, token: str) -> dict:
     storage = get_storage()
     if not isinstance(storage, LocalStorageAdapter) or not storage.verify("PUT", key, token):
         raise HTTPException(status_code=403, detail="Invalid upload token")
-    storage.put_bytes(key, await request.body(), request.headers.get("content-type", "application/octet-stream"))
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>settings.max_upload_bytes:
+            raise HTTPException(413,"Uploaded object exceeds the size limit")
+        data.extend(chunk)
+    await run_in_threadpool(storage.put_bytes,key,data,request.headers.get("content-type","application/octet-stream"))
     return {"ok": True, "key": key}
 
 

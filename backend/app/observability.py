@@ -5,6 +5,9 @@ import logging
 import threading
 import time
 import uuid
+import shutil
+import re
+from .config import get_settings
 from collections import defaultdict
 from typing import Any
 
@@ -87,26 +90,32 @@ class MetricsRegistry:
 METRICS = MetricsRegistry()
 
 
+def route_label(request):
+    return getattr(request.scope.get("route"),"path","unmatched")
+
+
 class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        request_id = request.headers.get("x-request-id","")
+        if not re.fullmatch("[a-zA-Z0-9_.-]{1,80}",request_id):
+            request_id=uuid.uuid4().hex
         request.state.request_id = request_id
         started = time.perf_counter()
         try:
             response: Response = await call_next(request)
         except Exception:
-            METRICS.observe(request.url.path, 500, time.perf_counter() - started)
-            logger.exception(json.dumps({"requestId": request_id, "path": request.url.path, "error": "unhandled"}))
+            METRICS.observe(route_label(request), 500, time.perf_counter() - started)
+            logger.exception(json.dumps({"requestId": request_id, "path": route_label(request), "error": "unhandled"}))
             raise
         elapsed = time.perf_counter() - started
-        METRICS.observe(request.url.path, response.status_code, elapsed)
+        METRICS.observe(route_label(request), response.status_code, elapsed)
         response.headers["X-Request-ID"] = request_id
         logger.info(
             json.dumps(
                 {
                     "requestId": request_id,
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": route_label(request),
                     "status": response.status_code,
                     "ms": round(elapsed * 1000, 2),
                 }
@@ -119,16 +128,17 @@ def deep_ready(store, analytics, storage) -> dict[str, Any]:
     checks = {"database": False, "duckdb": False, "storage": False}
     details: dict[str, Any] = {}
     try:
-        store.list("project")
+        store.ping()
         checks["database"] = True
         details["database"] = store.backend
-    except Exception as exc:
-        details["database"] = str(exc)
+    except Exception:
+        details["database"] = "unavailable"
     try:
-        analytics.con.execute("SELECT 1").fetchone()
+        with analytics.lock:
+            analytics.con.execute("SELECT 1").fetchone()
         checks["duckdb"] = True
-    except Exception as exc:
-        details["duckdb"] = str(exc)
+    except Exception:
+        details["duckdb"] = "unavailable"
     try:
         key = "health/ready.txt"
         payload = b"mineview-ready"
@@ -136,6 +146,11 @@ def deep_ready(store, analytics, storage) -> dict[str, Any]:
         read = storage.get_bytes(key)
         checks["storage"] = read == payload
         details["storage"] = storage.provider
-    except Exception as exc:
-        details["storage"] = str(exc)
+    except Exception:
+        details["storage"] = "unavailable"
+    config=get_settings()
+    try:
+        checks["disk"]=shutil.disk_usage(config.local_data_dir).free >= config.min_free_bytes
+    except OSError:
+        checks["disk"]=False
     return {"ok": all(checks.values()), "checks": checks, "details": details}

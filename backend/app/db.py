@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +14,22 @@ from sqlalchemy.engine import Engine
 from .config import get_settings
 
 
+def sqlite_serialized(method):
+    @wraps(method)
+    def call(store,*args,**kwargs):
+        if store.engine is not None:
+            return method(store,*args,**kwargs)
+        with store.share_lock:
+            return method(store,*args,**kwargs)
+    return call
+
+
 class SpatialStore:
     """PostGIS when available, otherwise SQLite fallback for local dev/tests."""
 
     def __init__(self) -> None:
         self.settings = get_settings()
+        self.share_lock = threading.RLock()
         self.backend = "sqlite"
         self.engine: Engine | None = None
         self.sqlite: sqlite3.Connection | None = None
@@ -115,6 +129,33 @@ class SpatialStore:
         )
         self.sqlite.commit()
 
+    @sqlite_serialized
+    def ping(self):
+        if self.engine is not None:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1 FROM kv LIMIT 1"))
+        else:
+            self.sqlite.execute("SELECT 1 FROM kv LIMIT 1")
+
+    @contextmanager
+    def edit_share(self, key):
+        """Serialize checks and changes on one share. Exceptions roll back the edit."""
+        if self.backend=="postgis":
+            with self.engine.begin() as conn:
+                record=conn.execute(text("SELECT payload FROM shares WHERE id=:id FOR UPDATE"),
+                                    {"id":key}).scalar_one_or_none()
+                yield record
+                if record is not None:
+                    conn.execute(text("UPDATE shares SET payload=CAST(:body AS jsonb) WHERE id=:id"),
+                                 {"id":key,"body":json.dumps(record)})
+        else:
+            with self.share_lock:
+                record=self.get("share",key)
+                yield record
+                if record is not None:
+                    self.put("share",key,record)
+
+    @sqlite_serialized
     def put(self, kind: str, id_: str, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload)
         if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
@@ -188,7 +229,7 @@ class SpatialStore:
                             ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash
                             """
                         ),
-                        payload,
+                        {**payload, "created_at":payload["createdAt"]},
                     )
             return
         if self.engine is not None:
@@ -202,6 +243,7 @@ class SpatialStore:
         self.sqlite.execute("INSERT OR REPLACE INTO kv (kind, id, json) VALUES (?, ?, ?)", (kind, id_, raw))
         self.sqlite.commit()
 
+    @sqlite_serialized
     def get(self, kind: str, id_: str) -> dict[str, Any] | None:
         if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
@@ -222,6 +264,7 @@ class SpatialStore:
         row = self.sqlite.execute("SELECT json FROM kv WHERE kind = ? AND id = ?", (kind, id_)).fetchone()
         return json.loads(row["json"]) if row else None
 
+    @sqlite_serialized
     def list(self, kind: str) -> list[dict[str, Any]]:
         if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]
@@ -243,6 +286,7 @@ class SpatialStore:
         rows = self.sqlite.execute("SELECT json FROM kv WHERE kind = ?", (kind,)).fetchall()
         return [json.loads(r["json"]) for r in rows]
 
+    @sqlite_serialized
     def delete(self, kind: str, id_: str) -> None:
         if self.engine is not None and self.backend == "postgis" and kind in {"share", "project", "dataset", "api_key"}:
             table = {"share": "shares", "project": "projects", "dataset": "datasets", "api_key": "api_keys"}[kind]

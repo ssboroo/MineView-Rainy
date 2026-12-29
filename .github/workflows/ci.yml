@@ -30,3 +30,33 @@ jobs:
           npm --prefix frontend run build
       - name: License compliance
         run: python scripts/check_licenses.py
+
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: ephemeral-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Fresh PostGIS and independent restore
+        env:
+          PGUSER: postgres
+          PGPORT: ${{ job.services.postgis.ports[5432] }}
+          PGPASSWORD: ephemeral-test-only
+        run: bash scripts/postgis-drill.sh
+      - name: Build production container
+        run: docker build -t mineview-local-ci .
