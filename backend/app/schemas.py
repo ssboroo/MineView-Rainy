@@ -24,6 +24,7 @@ class QueryRequest(BaseModel):
 
 
 class ShareRequest(BaseModel):
+    recipientEmail: str | None = Field(default=None, max_length=254)
     expires: str | None = "7d"
     expiresAt: str | None = None
     role: str = "viewer"

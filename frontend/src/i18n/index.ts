@@ -12,6 +12,7 @@ export const LANGS: Array<{ id: Lang; label: string }> = [
 ];
 
 const dict = {
+  closedBody:{mn:"Битүү биет",en:"Closed solid",fr:"Solide fermé",zh:"封闭实体",de:"Geschlossener Körper",es:"Sólido cerrado",pt:"Sólido fechado",ru:"Замкнутое тело"},
   missingMetal: {"mn": "Cu, Au, Fe баганын өгөгдөл дутуу", "en": "No complete Cu, Au or Fe column", "zh": "缺少完整的 Cu、Au 或 Fe 列", "fr": "Aucune colonne Cu, Au ou Fe complète", "ru": "Нет полного столбца Cu, Au или Fe", "es": "Sin columna completa de Cu, Au o Fe", "de": "Keine vollständige Cu-, Au- oder Fe-Spalte", "pt": "Sem coluna completa de Cu, Au ou Fe"},
   missingDensity: {"mn": "Нягт дутуу блок (т/м³)", "en": "Missing density (t/m³)", "zh": "密度缺失 (t/m³)", "fr": "Densité manquante (t/m³)", "ru": "Нет плотности (т/м³)", "es": "Falta densidad (t/m³)", "de": "Dichte fehlt (t/m³)", "pt": "Densidade ausente (t/m³)"},
   loginFailed: {"mn": "Нэвтэрч чадсангүй", "en": "Sign-in failed", "zh": "登录失败", "fr": "Échec de connexion", "ru": "Ошибка входа", "es": "Error de acceso", "de": "Anmeldung fehlgeschlagen", "pt": "Falha no acesso"},

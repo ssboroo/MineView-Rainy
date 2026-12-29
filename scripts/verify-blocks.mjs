@@ -40,7 +40,7 @@ try {
     if(format==="PARQUET") assert.equal(data.toString("ascii",0,4),"PAR1");
   }
   await page.getByRole("button",{name:"Share",exact:true}).first().click();
-  const created=page.waitForResponse(r=>r.url().endsWith("/api/v1/shares") && r.request().method()==="POST");
+  const created=page.waitForResponse(r=>r.url().endsWith("/api/v1/shares/files") && r.request().method()==="POST");
   await page.getByRole("button",{name:"Create link"}).click();
   const {id}=await (await created).json();
   assert.ok(id);

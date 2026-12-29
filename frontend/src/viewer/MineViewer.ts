@@ -1,3 +1,4 @@
+import {sectionPlanes} from "./geometry";
 import {blockSource, type BlockSource} from "./importedBlocks";
 import { OrthographicCamera, PCFShadowMap, SRGBColorSpace } from "three";
 import {
@@ -59,7 +60,7 @@ import { boundsCenter, boundsSize, dist3, distXY, emptyBounds, expandBounds, slo
 import { applyBlockCutoff, createOpenPitScene, recolorBlocks, type BlockRecord } from "./projects/openPit";
 import { createUndergroundScene } from "./projects/underground";
 import { createExplorationScene } from "./projects/exploration";
-import { loadUserFile } from "./loaders/files";
+import { loadBatch } from "./loaders/files";
 import { accelerateObject, installBvh } from "./bvh";
 import { OctreeTileLoader, type OctreeTelemetry } from "./octree/loader";
 
@@ -376,8 +377,7 @@ export class MineViewer {
 
   async addFiles(files: File[]): Promise<void> {
     // Parse the entire batch before removing the previous demo scene.
-    const batch = [];
-    for (const file of files) batch.push({file,loaded:await loadUserFile(file)});
+    const batch=await loadBatch(files);
     if (this.projectId !== "custom") {
       this.clearScene();
       this.projectId="custom";
@@ -407,7 +407,7 @@ export class MineViewer {
         const source=blockSource(id,file.name,mesh);
         this.imports.push(source);
       }
-      this.registerLayer(id,file.name,file.name,mesh?"blocks":"mesh",objs.length?objs:[loaded.group],true,!!mesh);
+      this.registerLayer(id,file.name,file.name,loaded.group.userData.drill?"drillholes":mesh?"blocks":"mesh",objs.length?objs:[loaded.group],true,!!mesh);
     }
     this.computeBounds();
     this.fitCamera("iso");
@@ -507,15 +507,21 @@ export class MineViewer {
     this.clearMeasurement();
   }
 
-  setArbitrarySection(azimuthDeg: number, dipDeg: number, offset: number, enabled: boolean): void {
-    const az = (azimuthDeg * Math.PI) / 180;
-    const dip = (dipDeg * Math.PI) / 180;
-    const normal = new Vector3(Math.sin(az) * Math.cos(dip), Math.cos(az) * Math.cos(dip), Math.sin(dip)).normalize();
-    this.clipPlanes[0].normal.copy(normal).multiplyScalar(-1);
-    this.clipping.xEnabled = enabled;
-    this.clipping.x = offset;
-    this.clipPlanes[0].constant = enabled ? offset : 1e12;
+  private oblique:Plane[]=[];
+  private sectionDip=0;
+  private sectionOffset=0;
+  setArbitrarySection(az:number,dip:number,offset:number,enabled:boolean){
+    const c=boundsCenter(this.bounds);
+    this.sectionDip=dip;
+    this.sectionOffset=enabled?offset:0;
+    this.oblique=enabled?sectionPlanes(new Vector3(c.x,c.y,c.z),az,dip,offset,boundsSize(this.bounds)*0.08):[];
     this.applyClipping();
+  }
+
+  volumeMeshes(){
+    return this.layers.filter(l=>l.kind==="mesh"||l.kind==="surface").flatMap(layer=>
+      layer.objects.flatMap((mesh,i)=>mesh instanceof Mesh && (!(mesh instanceof InstancedMesh)||mesh.userData.gridVolume!=null)
+        ? [{mesh,name:layer.nameEn+" · "+(mesh.name||i+1)}] : []));
   }
 
   setTimelineStage(stage: string): void {
@@ -731,8 +737,9 @@ export class MineViewer {
       camera.lookAt(center);
       pane(0,0,camera);
       const a = this.bearing*Math.PI/180;
-      const normal = new Vector3(Math.cos(a),-Math.sin(a),0);
-      camera.up.set(0,0,1);
+      const normal=sectionPlanes(center,this.bearing,this.sectionDip,0,0)[1].normal;
+      center.addScaledVector(normal,this.sectionOffset);
+      camera.up.crossVectors(normal,new Vector3(Math.sin(a),Math.cos(a),0)).normalize();
       camera.position.copy(center).addScaledVector(normal,size*2);
       camera.lookAt(center);
       r.clippingPlanes = [new Plane().setFromNormalAndCoplanarPoint(normal.negate(),center)];
@@ -820,6 +827,7 @@ export class MineViewer {
     if (ev.button !== 0) return;
     const hit = this.pick(ev);
     if (!hit) return;
+    if (this.tool === "measure" && this.measureMode==="volume") return;
     if (this.tool === "measure" && !this.readOnly) {
       this.measurePts.push(hit.point.clone());
       this.drawMeasure();
@@ -900,7 +908,16 @@ export class MineViewer {
         info.elevation = b.z;
       }
     }
-    if (hit.object.userData.cu != null) {
+    if (hit.object.userData.holeId) {
+      info.holeId=hit.object.userData.holeId;
+      info.depth=hit.object.userData.to;
+      info.lithology=hit.object.userData.lithology;
+    }
+    if (hit.object.userData.kind==="interval" && hit.object.userData.holeId) {
+      const row=hit.object.userData;
+      const key=[this.gradeField,"cu","au","fe"].find(k=>k!=="lithology" && row[k]!=null);
+      if(key){info.grade=row[key];info.gradeLabel=key==="au"?"Au g/t":key==="fe"?"Fe %":"Cu %";}
+    } else if (hit.object.userData.cu != null) {
       info.grade = this.gradeField === "au" ? hit.object.userData.au : hit.object.userData.cu;
       info.gradeLabel = this.gradeField === "au" ? "Au g/t" : "Cu %";
       info.lithology = hit.object.userData.lithology;
@@ -938,7 +955,7 @@ export class MineViewer {
       marker.userData.skipPick = true;
       this.overlay.add(marker);
     }
-    if (this.measureMode !== "distance" && this.measurePts.length >= 3) {
+    if (this.measureMode === "area" && this.measurePts.length >= 3) {
       const pts = this.measurePts.map((p) => ({ x: p.x, y: p.y, z: p.z }));
       let area = 0;
       for (let i = 1; i < pts.length - 1; i++) {
@@ -946,16 +963,7 @@ export class MineViewer {
         const ac = new Vector3(pts[i + 1].x - pts[0].x, pts[i + 1].y - pts[0].y, pts[i + 1].z - pts[0].z);
         area += ab.cross(ac).length() / 2;
       }
-      const zs = pts.map((p) => p.z);
-      const thickness = Math.max(1, Math.max(...zs) - Math.min(...zs) || 12);
-      const volume = this.measureMode === "volume" ? area * thickness : undefined;
-      this.events.onMeasure?.({
-        mode: this.measureMode,
-        points: pts,
-        areaM2: area,
-        volumeM3: volume,
-        tonnage: volume ? volume * 2.72 : undefined,
-      });
+      this.events.onMeasure?.({mode:"area",points:pts,areaM2:area});
       this.measurePts = [];
       return;
     }
@@ -1031,6 +1039,7 @@ export class MineViewer {
   }
 
   private clearScene(): void {
+    this.oblique=[];
     this.imports=[];
     this.events.onImports?.([]);
     this.layers = [];
@@ -1223,10 +1232,11 @@ export class MineViewer {
     };
     apply(this.root);
     apply(this.overlay);
+    if(this.octree)apply(this.octree.group);
   }
 
   private activePlanes(): Plane[] {
-    const planes: Plane[] = [];
+    const planes: Plane[] = [...this.oblique];
     if (this.clipping.xEnabled) planes.push(this.clipPlanes[0], this.clipPlanes[3]);
     if (this.clipping.yEnabled) planes.push(this.clipPlanes[1], this.clipPlanes[4]);
     if (this.clipping.zEnabled) planes.push(this.clipPlanes[2], this.clipPlanes[5]);

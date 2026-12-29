@@ -16,8 +16,8 @@ from .config import get_settings
 from .db import get_store
 
 logger = logging.getLogger("mineview")
-ROLES = ("admin", "engineer", "viewer")
-ROLE_RANK = {"viewer": 1, "engineer": 2, "admin": 3}
+ROLES = ("admin", "engineer", "viewer", "external")
+ROLE_RANK = {"external": 0, "viewer": 1, "engineer": 2, "admin": 3}
 
 _DEV_SECRET: str | None = None
 
