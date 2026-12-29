@@ -24,7 +24,7 @@ export default function StudioAccess({children}:{children?:React.ReactElement}) 
     return ()=>{active=false};
   },[]);
   if(mode==="local" || mode==="active") return children ?? <App privateStudio={mode==="active"}/>;
-  return <main className="grid h-screen place-items-center">
+  return <main className="grid h-screen place-items-center px-5 md:justify-items-start md:pl-[7vw]" style={{background:"linear-gradient(90deg,#06090de6,transparent),url(/mineview-hero.webp) center/cover"}}>
     <form className="grid w-full max-w-sm gap-4 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-8"
       onSubmit={async e=>{
         e.preventDefault();
