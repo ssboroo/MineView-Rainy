@@ -1,3 +1,4 @@
+import {periods} from "../schedule";
 import {drillGroup} from "./drill";
 import type { ImportedBlock } from "../importedBlocks";
 import {
@@ -157,6 +158,7 @@ export function csvToObject(table: CsvTable, mapping = detectCsv(table)): Group 
 
   if (mapping.kind === "blocks") {
     const records: ImportedBlock[] = [];
+    const phase=findCol(table.headers,["stage","period","miningdate","miningperiod","phase"]);
     const density = findCol(table.headers,["density","densitytm3","sg","bulkdensity","rho"]);
     const cu=findCol(table.headers,["cu","cupct","cupercent"]);
     const au=findCol(table.headers,["au","augt","augpt"]);
@@ -172,9 +174,10 @@ export function csvToObject(table: CsvTable, mapping = detectCsv(table)): Group 
       if (![x,y,z,dx,dy,dz,dx*dy*dz].every(Number.isFinite) || Math.min(dx,dy,dz)<=0) {
         throw Error("CSV row "+(i+2)+": X, Y, Z, DX, DY, DZ");
       }
-      records.push({rid:i+1,x,y,z,dx,dy,dz,density:read(density)||null,
+      records.push({stage:phase<0?undefined:row[phase].trim().toUpperCase(),rid:i+1,x,y,z,dx,dy,dz,density:read(density)||null,
         cu:read(cu),au:read(au),fe:read(fe),lithology:row[mapping.lith] ?? ""});
     }
+    if(phase>=0)periods(records.map(b=>b.stage!));
     if (!records.length) throw new Error("No block rows");
     const mesh = new InstancedMesh(
       new BoxGeometry(0.92,0.92,0.92),

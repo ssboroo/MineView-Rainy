@@ -12,6 +12,10 @@ export const LANGS: Array<{ id: Lang; label: string }> = [
 ];
 
 const dict = {
+  period:{mn:"Тухайн үе",en:"Period",zh:"当期",fr:"Période",de:"Zeitraum",ru:"Период",pt:"Período",es:"Periodo"},
+  cumulative:{mn:"Хуримтлагдсан",en:"Cumulative",zh:"累计",fr:"Cumul",de:"Kumuliert",ru:"Итого",pt:"Acumulado",es:"Acumulado"},
+  remaining:{mn:"Үлдэгдэл",en:"Remaining",zh:"剩余",fr:"Restant",de:"Rest",ru:"Остаток",pt:"Restante",es:"Restante"},
+  entire:{mn:"Бүгд",en:"All",zh:"全部",fr:"Tout",de:"Alle",ru:"Все",pt:"Tudo",es:"Todo"},
   closedBody:{mn:"Битүү биет",en:"Closed solid",fr:"Solide fermé",zh:"封闭实体",de:"Geschlossener Körper",es:"Sólido cerrado",pt:"Sólido fechado",ru:"Замкнутое тело"},
   missingMetal: {"mn": "Cu, Au, Fe баганын өгөгдөл дутуу", "en": "No complete Cu, Au or Fe column", "zh": "缺少完整的 Cu、Au 或 Fe 列", "fr": "Aucune colonne Cu, Au ou Fe complète", "ru": "Нет полного столбца Cu, Au или Fe", "es": "Sin columna completa de Cu, Au o Fe", "de": "Keine vollständige Cu-, Au- oder Fe-Spalte", "pt": "Sem coluna completa de Cu, Au ou Fe"},
   missingDensity: {"mn": "Нягт дутуу блок (т/м³)", "en": "Missing density (t/m³)", "zh": "密度缺失 (t/m³)", "fr": "Densité manquante (t/m³)", "ru": "Нет плотности (т/м³)", "es": "Falta densidad (t/m³)", "de": "Dichte fehlt (t/m³)", "pt": "Densidade ausente (t/m³)"},
