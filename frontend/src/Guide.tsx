@@ -3,7 +3,7 @@ import type {Lang} from "./types"
 import {t} from "./i18n"
 import {link} from "./Brand"
 import "./guide.css"
-import {Contact,Shot,words} from "./Workspace"
+import {Contact,Shot,words,Plate,blocks} from "./Workspace"
 
 const copy={
   "mn": [
@@ -151,11 +151,6 @@ const copy={
     "Confira vírgulas e pontos decimais. Se as camadas não coincidirem, confira o sistema de coordenadas e as unidades."
   ]
 }
-const blocks=Array.from({length:288},(_,i)=>{
- const x=i%12,y=Math.floor(i/12)%8,z=Math.floor(i/96)
- const grade=Math.max(5,Math.round(130-18*Math.hypot(x-5.5,(y-2-x*.28)*1.6,z*1.5)))
- return {x,y,z,grade}
-})
 const csv=["xc,yc,zc,dx,dy,dz,cu,density",...blocks.map(({x,y,z,grade})=>[500000+10*x,5300000+10*y,1000+5*z,10,10,5,(grade/100).toFixed(2),2.6].join(","))].join("\n")
 const file="data:text/csv;charset=utf-8,"+encodeURIComponent(csv)
 const details={
@@ -278,7 +273,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
   ["section",t(lang,"tabSection"),d[2],"section"],
   ["measure",t(lang,"tabMeasure"),d[3],"measure"],
   ["grade",t(lang,"tabGrade"),c[11],"grade"],
-  ["report",t(lang,"tabReport"),c[12],"csv"],
+  ["report",t(lang,"tabReport"),c[12],"report"],
   ["large",w[8],d[4],""],
   ["export",w[9],d[5],"csv"],
   ["share",t(lang,"share"),c[13],"share"],
@@ -295,7 +290,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  }
  if(summary)return <>
  <div className="tour"><h2>{w[10]}</h2><div>{[2,5,8].map(i=><a key={i} href={link("docs",lang)+"#"+topics[i].id}>
- <img loading="lazy" src={"/workspace/"+topics[i].shot+".jpg"} alt={topics[i].name}/><h3>{topics[i].name} ↗</h3><p>{topics[i].body}</p></a>)}</div></div>
+ <Plate lang={lang} name={topics[i].shot} title={topics[i].name}/><h3>{topics[i].name} ↗</h3><p>{topics[i].body}</p></a>)}</div></div>
  <Example lang={lang}/>
  </>
  const number=(n:number)=>String(n+1).padStart(2,"0")
@@ -313,7 +308,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  {id==="keys"&&<dl className="keys">{([["R","reset"],["M","measurement"],["C","clipping"],["A","annotations"],["Ctrl / ⌘ + K","searchPalette"],["?","help"],["Esc","close"]] as const).map(([key,label])=><div key={key}><dt><kbd>{key}</kbd></dt><dd>{t(lang,label)}</dd></div>)}</dl>}
  {id==="report"&&<p className="trail">Cu ≥ 0.50%　·　94 / 288　·　47 000 m³ × 2.6 t/m³ = 122 200 t</p>}
  {id==="large"&&<pre>Parquet · CSV · DAT · TSV{"\n"}X Y Z · DX DY DZ · Density · Cu · Lithology · Stage{"\n"}Stage → 2026 Q1 / 2026-01 / 2026-01-01</pre>}
- {current.shot&&<><Shot name={current.shot} title={current.name} lang={lang}/><small>{w[5]}　·　MineView Studio　/　MN</small></>}
+ {current.shot&&<><Shot name={current.shot} title={current.name} lang={lang}/><small>{w[5]}　·　{lang.toUpperCase()}　·　<a target="_blank" rel="noopener" href={"/workspace/"+current.shot+".jpg"}>Studio · MN ↗</a></small></>}
  {id==="grade"&&<Example lang={lang}/>}
  <div className="ore-links"><a href={link("app",lang)}>{t(lang,"landingOpen")} ↗</a>
  {current.i<topics.length-1&&<button onClick={()=>select(current.i+1)}>{c[5]} · {topics[current.i+1].name} →</button>}</div>
