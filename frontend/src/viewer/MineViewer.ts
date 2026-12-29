@@ -375,9 +375,9 @@ export class MineViewer {
 
   importedSources(): readonly BlockSource[] {return this.imports;}
 
-  async addFiles(files: File[]): Promise<void> {
+  async addFiles(files: File[],savedId?:string,shared=false): Promise<void> {
     // Parse the entire batch before removing the previous demo scene.
-    const batch=await loadBatch(files);
+    const batch=await loadBatch(files,savedId,shared);
     if (this.projectId !== "custom") {
       this.clearScene();
       this.projectId="custom";

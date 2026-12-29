@@ -40,7 +40,7 @@ export default function CesiumView({ custom,epsg,source,result,epsgLon, epsgLat,
             disableDepthTestDistance:xray?Number.POSITIVE_INFINITY:0});
           return position;
         });
-        setStatus(samples.length+" / "+result.selected.length);
+        setStatus(samples.length+" / "+result.summary.blockCount);
         if(!positions.length)return;
         const sphere=C.BoundingSphere.fromPoints(positions);
         const key=source.id+":"+epsg;

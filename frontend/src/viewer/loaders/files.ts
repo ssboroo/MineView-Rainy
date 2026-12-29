@@ -9,6 +9,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import {loadLarge} from "../largeBlocks";
 import {drillGroup} from "./drill";
 import { csvToObject, parseCsv, detectCsv, type CsvTable } from "./csv";
 import { parseDxf } from "./dxf";
@@ -140,12 +141,18 @@ export function storedToFile(stored: { name: string; mime: string; data: string 
   return new File([bytes], stored.name, { type: stored.mime });
 }
 
-export async function loadBatch(files: File[]) {
+export async function loadBatch(files: File[],savedId?:string,shared=false) {
   const batch=[];
   const drill:CsvTable[]=[];
   const names:string[]=[];
   for(const file of files){
-    if(/\.(csv|dat|tsv)$/i.test(file.name)){
+    const tableFile=/\.(csv|dat|tsv)$/i.test(file.name);
+    const bigTable=!shared && tableFile && file.size>=8*1024*1024;
+    if(shared && /\.parquet$/i.test(file.name))throw Error("Server model sharing unavailable");
+    if(savedId || /\.parquet$/i.test(file.name) || (bigTable && detectCsv(parseCsv(await file.slice(0,8192).text())).kind==="blocks")){
+      if(files.length!==1)throw Error("Import one large block model at a time");
+      batch.push({file,loaded:{group:await loadLarge(file,savedId),layerName:file.name}});
+    }else if(tableFile){
       const table=parseCsv(await file.text());
       const mapping=detectCsv(table);
       if(["collars","survey","intervals"].includes(mapping.kind)){

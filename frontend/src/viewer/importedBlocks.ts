@@ -16,6 +16,7 @@ export interface ImportedBlock {
 export interface BlockSource {
   id: string;
   name: string;
+  remoteId?: string;
   mesh: InstancedMesh;
   periods: string[];
   rows: ImportedBlock[];
@@ -26,6 +27,8 @@ export interface BlockSource {
 
 export function blockSource(id: string, name: string, mesh: InstancedMesh): BlockSource {
   const rows: ImportedBlock[] = mesh.userData.records;
+  const remote=mesh.userData.remote?.info;
+  if(remote)return {id,name,mesh,rows,remoteId:remote.id,periods:remote.periods,rocks:remote.rocks,metals:remote.metals,maxima:remote.maxima};
   const fields: Metal[] = ["cu","au","fe"];
   const metals = fields.filter(f => rows.every(b => b[f] !== null));
   const maxima = {cu:0,au:0,fe:0};
@@ -39,6 +42,7 @@ export interface BlockFilter {
   cutoff: number;
   stage?: string;
   mode?: WindowMode;
+  window?: [number,number,number,number];
   rock: string | null;
 }
 

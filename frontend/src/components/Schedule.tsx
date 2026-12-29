@@ -3,7 +3,7 @@ import {t} from "../i18n";
 import type {Lang} from "../types";
 import type {BlockFilter,BlockResult,BlockSource} from "../viewer/importedBlocks";
 
-export function Schedule({source,result,change,lang}:{source:BlockSource;result:BlockResult;change:(f:BlockFilter)=>void;lang:Lang}){
+export function Schedule({source,result,change,lang,busy}:{busy?:boolean;source:BlockSource;result:BlockResult;change:(f:BlockFilter)=>void;lang:Lang}){
   const [run,start]=useState(false),[speed,setSpeed]=useState(1);
   const {periods}=source,{filter,tonnage,volumeM3,blockCount}=result.summary;
   const index=periods.indexOf(filter.stage??"");
@@ -11,11 +11,11 @@ export function Schedule({source,result,change,lang}:{source:BlockSource;result:
     change({...filter,stage:periods[i],mode:filter.mode??"period"});
   }
   useEffect(()=>{
-    if(!run)return;
+    if(!run||busy)return;
     if(index===periods.length-1){start(false);return}
     const timer=setTimeout(()=>seek(index+1),1500/speed);
     return ()=>clearTimeout(timer);
-  },[run,index,speed,result]);
+  },[run,index,speed,result,busy]);
   const fmt=(n:number)=>n.toLocaleString(lang,{maximumFractionDigits:2});
   return <section data-testid="schedule" className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] bg-[var(--panel)] px-5 py-3 text-xs tabular-nums">
     <b className="max-w-44 truncate text-orange-500">4D · {source.name}</b>

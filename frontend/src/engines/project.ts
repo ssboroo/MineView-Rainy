@@ -14,7 +14,11 @@ export function projectBlocks(rows:ImportedBlock[],epsg:number){
   const converter=proj4(definitions[epsg],"EPSG:4326");
   const count=Math.min(rows.length,50000);
   return Array.from({length:count},(_,i)=>{
-    const row=rows[Math.floor(i*rows.length/count)];
+    // Deterministic jitter inside disjoint strata prevents aliasing with recurring phases.
+    let h=Math.imul(i+1,0x9e3779b1);
+    h=Math.imul(h^(h>>>16),0x85ebca6b);
+    const first=Math.floor(i*rows.length/count),end=Math.floor((i+1)*rows.length/count);
+    const row=rows[first+((h>>>0)%(end-first))];
     if(epsg!==4326 && (row.x<100000||row.x>900000||row.y<0||row.y>10000000))throw Error("UTM");
     const [lon,lat]=converter.forward([row.x,row.y]);
     if(!Number.isFinite(lon+lat+row.z)||Math.abs(lon)>180||Math.abs(lat)>90)throw Error("WGS84");

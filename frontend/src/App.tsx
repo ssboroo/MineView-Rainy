@@ -1,3 +1,5 @@
+import {displaySelection,fetchSelection} from "./viewer/largeBlocks";
+import {SavedModels} from "./components/SavedModels";
 import {Schedule} from "./components/Schedule";
 import {Volume} from "./components/Volume";
 import {BlockReport} from "./components/BlockReport";
@@ -200,7 +202,35 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const imported=active ? results[active.id] : undefined;
   const serverReport=projectId==="openpit"?demoReport:null;
   const canExport=!shareId || shareRoleActive==="editor" || shareRoleActive==="download_report";
+  const [uploading,setUploading]=useState(false);
+  const [waiting,setWaiting]=useState<Record<string,boolean>>({});
+  const pendingQueries=useRef(new globalThis.Map<string,AbortController>());
   function filterSource(source:BlockSource,filter:BlockFilter){
+    if(source.remoteId){
+      const id=source.id;
+      pendingQueries.current.get(id)?.abort();
+      const controller=new AbortController();
+      pendingQueries.current.set(id,controller);
+      setWaiting(old=>({...old,[id]:true}));
+      window.setTimeout(async()=>{
+        if(controller.signal.aborted)return;
+        try{
+          const reply=await fetchSelection(source.remoteId!,filter,controller.signal);
+          if(!controller.signal.aborted && viewerRef.current?.importedSources().includes(source)){
+            const result=displaySelection(source,filter,reply);
+            setFilters(old=>({...old,[id]:filter}));
+            setResults(old=>({...old,[id]:result}));
+          }
+        }catch(e){if(!controller.signal.aborted)setToast(String(e))}
+        finally{
+          if(!controller.signal.aborted){
+            pendingQueries.current.delete(id);
+            setWaiting(old=>({...old,[id]:false}));
+          }
+        }
+      },180);
+      return;
+    }
     const result=filterBlocks(source,filter);
     setFilters(old=>({...old,[source.id]:filter}));
     setResults(old=>({...old,[source.id]:result}));
@@ -221,11 +251,22 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       onResources: setResources,
       onImports: items=>{
         setSources(items);
-        if(!items.length){setResults({});setFilters({});setSourceId("");return}
+        if(!items.length){
+          for(const c of pendingQueries.current.values())c.abort();
+          pendingQueries.current.clear();setWaiting({});
+          setResults({});setFilters({});setSourceId("");return}
         const latest=items[items.length-1];
         setSourceId(latest.id);
         for(const source of items){
           if(source.mesh.userData.rows) continue;
+          if(source.remoteId){
+            const remote=source.mesh.userData.remote;
+            const first=displaySelection(source,remote.filter,remote.data);
+            delete remote.data;
+            setFilters(old=>({...old,[source.id]:remote.filter}));
+            setResults(old=>({...old,[source.id]:first}));
+            continue;
+          }
           filterSource(source,{metal:source.metals[0]??null,rock:null,cutoff:0});
         }
       },
@@ -411,7 +452,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     if (payload.projectId !== "custom") await instance.loadProject(payload.projectId);
     if (received.length || payload.uploadedFiles?.length) {
       uploadedRef.current=received.length?received:payload.uploadedFiles!.map(storedToFile);
-      await instance.addFiles(uploadedRef.current);
+      await instance.addFiles(uploadedRef.current,undefined,true);
       for (const source of instance.importedSources()) {
         const saved=payload.blockFilters?.[source.id];
         if(saved && (saved.metal===null || source.metals.includes(saved.metal)) && Number.isFinite(saved.cutoff))
@@ -472,13 +513,14 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     setClipping(instance.getClipping());
   }
 
-  async function ingestFiles(files: FileList | File[]) {
+  async function ingestFiles(files: FileList | File[],savedId?:string) {
     const instance = viewer();
-    if (!instance || readOnly) return;
+    if (!instance || readOnly || uploading) return;
+    setUploading(true);
     try {
       const list = Array.from(files);
       if(!list.length)return;
-      await instance.addFiles(list);
+      await instance.addFiles(list,savedId);
       uploadedRef.current = [...uploadedRef.current, ...list];
       setImportOpen(false);setImportReport(null);setError("");
       setPlaying(false);setStudio("model");setViewMode("local");
@@ -498,7 +540,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     } catch (err) {
       setError(t(lang, "uploadFailed"));
       setToast(err instanceof Error ? err.message : t(lang, "uploadFailed"));
-    }
+    }finally{setUploading(false)}
   }
 
   async function loadSample(name: string) {
@@ -514,6 +556,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   }
 
   async function createShare() {
+    if(sources.some(s=>s.remoteId)){setShareOpen(false);setToast(t(lang,"localOnly"));return}
     const instance = viewer();
     if (!instance) return;
     const metadata=JSON.stringify({
@@ -713,7 +756,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         {!readOnly && <Button onClick={() => setImportOpen(true)}><Upload className="h-3.5 w-3.5" />{t(lang, "upload")}</Button>}
         <Button onClick={() => setAiOpen(true)} aria-label={t(lang, "ai")}><Sparkles className="h-3.5 w-3.5" />AI</Button>
         <Button onClick={() => setApiOpen(true)}>API</Button>
-        <Button variant="primary" onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
+        <Button variant="primary" disabled={sources.some(s=>!!s.remoteId)} title={sources.some(s=>s.remoteId)?t(lang,"localOnly"):undefined} onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
         <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
         </>}
         </nav>
@@ -977,6 +1020,13 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                 )}
                 {(rightTab==="grade" || rightTab==="report") && projectId!=="openpit" && (
                   active && imported ? <BlockReport lang={lang} active={active} sources={sources} result={imported}
+                    windowAtTarget={viewMode==="local"?()=>{
+                      const camera=viewer()?.getCameraState();
+                      if(!camera)return;
+                      const [x,y]=camera.target;
+                      const radius=Math.hypot(...camera.position.map((n,i)=>n-camera.target[i]))/4;
+                      filterSource(active,{...imported.summary.filter,window:[x-radius,x+radius,y-radius,y+radius]});
+                    }:undefined}
                     change={filter=>filterSource(active,{...imported.summary.filter,...filter})} selectSource={setSourceId} readOnly={readOnly} canExport={canExport}/>
                   : <p className="text-xs">{t(lang,"blockModel")} · {t(lang,"noSelection")}</p>
                 )}
@@ -1142,7 +1192,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </aside>
       </div>
 
-      {active && imported && active.periods.length>0 && <Schedule key={active.id} source={active} result={imported} change={filter=>filterSource(active,filter)} lang={lang}/>}
+      {active && imported && active.periods.length>0 && <Schedule key={active.id} source={active} busy={waiting[active.id]} result={imported} change={filter=>filterSource(active,filter)} lang={lang}/>}
       {(quad || present) && projectId!=="custom" && resources && <div className="timebar">
         <b>4D · {t(lang,"timeline")}</b>
         <button aria-label={playing?t(lang,"pause"):t(lang,"play")} onClick={()=>{setCover(false);setPlaying(!playing)}}>{playing?<Pause/>:<Play/>}</button>
@@ -1163,8 +1213,9 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </div>
       </footer>}
 
-      <input ref={fileRef} className="hidden" type="file" multiple accept=".glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.tsv,.str,.dtm,.json,.geojson,.omf,.las,.laz" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
+      <input ref={fileRef} className="hidden" type="file" multiple accept=".parquet,.glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.tsv,.str,.dtm,.json,.geojson,.omf,.las,.laz" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
 
+      {(uploading || (active && waiting[active.id])) && <div role="status" className="fixed left-1/2 top-20 z-50 rounded bg-black/90 px-5 py-3 text-orange-400">◌ {t(lang,"loading")} · {uploading?t(lang,"upload"): "4D"}</div>}
       {toast && <button className="fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--line)] bg-[var(--card)] px-3 py-1.5 text-xs shadow-lg" onClick={() => setToast("")}>{toast}</button>}
 
       {cmdOpen && (
@@ -1191,7 +1242,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           <div className="max-h-[80vh] w-[min(720px,100%)] overflow-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 text-[var(--text)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => {setNeedPasscode(false);setUnlock({code:passcode})}}>{t(lang, "save")}</Button></>)}
             {pendingPin && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || t(lang, "annotations"), comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
-            {importOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div><div className="mt-2 flex flex-wrap gap-1">{item.samples.map((name) => <Button key={name} size="sm" onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</Button>)}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
+            {importOpen && (<><SavedModels busy={uploading} lang={lang} active={sources.map(s=>s.remoteId)}
+              open={m=>void ingestFiles([new File([],m.name)],m.id)}/><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div><div className="mt-2 flex flex-wrap gap-1">{item.samples.map((name) => <Button key={name} size="sm" onClick={() => { void loadSample(name); setImportOpen(false); }}>{name}</Button>)}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><input className="mb-2 w-full rounded border bg-transparent p-2" type="email" placeholder="recipient@example.com" aria-label="Recipient email" value={recipient} onChange={e=>setRecipient(e.target.value)}/><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "view_only", label: t(lang, "roleViewOnly") }, { value: "measure_and_slice", label: t(lang, "roleMeasure") }, { value: "comment", label: t(lang, "roleComment") }, { value: "download_report", label: t(lang, "roleDownload") }, { value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={watermark} onChange={(e) => setWatermark(e.target.value)} placeholder={t(lang, "watermark")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder={t(lang, "maxViews")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {apiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-[var(--muted)]">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><div className="mb-2 font-medium">{t(lang, "licenseTitle")}</div>{license && <div className="space-y-1 text-[var(--muted)]"><div>{t(lang, "licenseTier")}: {license.tier}</div><div>{t(lang, "licenseOrg")}: {license.org}</div><div>{t(lang, "licenseSeats")}: {license.seats}</div><div>{t(lang, "licenseExpires")}: {license.expires_at}</div><div>{t(lang, "licenseFeatures")}: {license.features.join(", ")}</div></div>}<input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={licenseKey} onChange={(e) => setLicenseKey(e.target.value)} placeholder={t(lang, "licenseKey")} /><Button className="mt-2" variant="primary" onClick={async () => { const res = await fetch("/api/v1/license/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: licenseKey }) }); if (!res.ok) { setToast(t(lang, "licenseInvalid")); return; } setLicense(await res.json()); setToast(t(lang, "licenseActive")); }}>{t(lang, "licenseActivate")}</Button></div><Button className="mt-3" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
             {aiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "ai")} · DEMO</h2><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}{aiResult && Array.isArray(aiResult.table) && (<table className="mt-2 w-full text-[11px]"><tbody>{(aiResult.table as Array<Record<string, unknown>>).slice(0, 6).map((row, i) => <tr key={i}>{Object.values(row).slice(0, 4).map((cell, j) => <td key={j} className="border-t border-[var(--line)] px-1 py-0.5">{String(cell)}</td>)}</tr>)}</tbody></table>)}{aiResult?.sql ? <button className="mt-2 rounded border border-[var(--line)] px-2 py-1 text-[11px]" onClick={() => setSqlOpen((v) => !v)}>{t(lang, "sqlBadge")}</button> : null}{sqlOpen && aiResult?.sql ? <pre className="mt-2 overflow-auto rounded bg-[var(--card)] p-2 text-[11px]">{String(aiResult.sql)}</pre> : null}<div className="mt-2 flex flex-wrap gap-1">{((aiResult?.actions as Array<{ type: string }>) ?? []).map((action, i) => <button key={i} className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[11px]" onClick={() => applyAiAction(action as never, { setCutoff: (value) => { setCutoff(value); viewer()?.setCutoff(value); }, highlightHole: (id) => viewer()?.highlightHole(id), flyToHole: (id) => { const hole = holes.find((item) => String(item.id) === id); const collar = hole?.collar as { x: number; y: number; z: number } | undefined; if (collar) viewer()?.flyToPoint(collar.x, collar.y, collar.z); }, focusBench: (bench) => viewer()?.focusBench(bench), setLayerVisible: (id, visible) => viewer()?.setLayerVisible(id, visible) })}>{t(lang, "actionChip")}: {action.type}</button>)}</div><Button className="mt-3" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}

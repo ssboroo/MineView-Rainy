@@ -25,3 +25,9 @@ def test_round_trip_order_nulls_and_empty_selection():
 def test_bad_dimensions_and_invalid_density_are_rejected():
     for invalid in (dict(block,dz=0),dict(block,density=-2),dict(block,x=None)):
         assert client.post(url,json=[invalid]).status_code == 422
+
+
+def test_export_keeps_schedule():
+    response=client.post(url,json=[dict(block,stage="2026 Q4")])
+    assert response.status_code==200
+    assert pq.read_table(io.BytesIO(response.content)).column("stage").to_pylist()==["2026 Q4"]
