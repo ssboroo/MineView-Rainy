@@ -1,3 +1,4 @@
+import {Workspace,Contact,words} from "../Workspace"
 import { Mark, link } from "../Brand";
 import { useState } from "react";
 import { detectLang, LANGS, persistLang, t } from "../i18n";
@@ -13,7 +14,7 @@ export default function Landing() {
   const [sent, setSent] = useState(false);
   document.documentElement.dataset.theme = theme;
 
-  const [first,second,body,product,formats,open,demo]={
+  const [,,,product,formats,open,demo]={
     mn:["Газрын","гүнд.","Уурхайн 3D өгөгдлийг шинжилж, хуваалцаарай.","Бүтээгдэхүүн","Формат","Программ нээх","Демо хүсэх"],
     en:["Beneath the","surface.","Explore and share 3D mining data.","Product","Formats","Open Studio","Request demo"],
     zh:["深入","地表之下。","探索并分享三维矿业数据。","产品","格式","打开工作室","申请演示"],
@@ -28,18 +29,18 @@ export default function Landing() {
     <section className="mv-intro">
       <header>
         <a href={link("home",lang)} className="brand"><Mark/></a>
-        <nav><a href="#product">{product}</a><a href="#demo">{demo}</a><a href={link("docs",lang)}>{t(lang,"help")}</a></nav>
+        <nav><a href="#product">{product}</a><a href="#demo">{demo}</a><a href={link("docs",lang)+"#support"}>{t(lang,"help")}</a></nav>
         <button aria-label={t(lang,theme==="dark"?"themeLight":"themeDark")} onClick={()=>{const next=theme==="dark"?"light":"dark";setTheme(next);localStorage.setItem("mineview.theme",next)}}>{theme==="dark"?"☾":"☀"}</button>
         <select aria-label="Language" value={lang} onChange={e=>{const id=e.target.value as Lang;persistLang(id);setLang(id)}}>
         {LANGS.map(item=><option key={item.id} value={item.id}>{item.id===lang?item.id.toUpperCase():item.label}</option>)}</select>
-        <a href={launch} className="mv-start">{open}</a>
+        <a href={launch} className="mv-start">{open} ↗</a>
       </header>
-      <div className="mv-title">
-        <h1>{first}<br/><span>{second}</span></h1>
-        <p>{body}</p>
-        <div><a className="mv-start" href={launch}>{open}</a><a href="#product">{t(lang,"cutoff")} ↓</a></div>
+      <div className="mv-showcase"><div className="mv-title"><small>MineView　/　3D Studio</small>
+        <h1>{words[lang][1]}<br/><span>{words[lang][2]}</span></h1>
+        <p>{words[lang][3]}</p>
+        <div><a className="mv-start" href={launch}>{open}</a><a href={link("docs",lang)}>{words[lang][10]} ↗</a></div>
       </div>
-      <div id="formats"><small>{formats}</small>{["DXF","LAS","OMF","CSV","Parquet"].map(x=><span key={x}>{x}</span>)}</div>
+      <Workspace lang={lang}/></div><div id="formats"><small>{formats}</small>{["DXF","LAS","OMF","CSV","Parquet"].map(x=><span key={x}>{x}</span>)}</div>
     </section>
     <main id="product" className="mx-auto max-w-7xl px-6 py-10">
       <Guide lang={lang} summary/>
@@ -53,7 +54,7 @@ export default function Landing() {
           fr:"Indiquez votre format de fichier et votre question. Combien de blocs reste-t-il si le seuil de cuivre passe de 0,30 à 0,50 % ?",
           es:"Indica el formato y tu pregunta. ¿Cuántos bloques quedan al subir la ley de corte de cobre del 0,30 al 0,50 %?",
           pt:"Indique o formato e a sua pergunta. Quantos blocos restam quando o teor de corte de cobre sobe de 0,30% para 0,50%?"
-        }[lang]}</p><a href={link("docs",lang)}>{t(lang,"help")} ↗</a>　<a href={link("api",lang)}>API ↗</a></div>
+        }[lang]}</p><Contact lang={lang}/>　<a href={link("api",lang)}>API ↗</a></div>
        <form className="space-y-3"
           onSubmit={async (event) => {
             event.preventDefault();

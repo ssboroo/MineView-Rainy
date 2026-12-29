@@ -1,0 +1,105 @@
+.mv-site,.portal,.studio-head,.workspace,.timebar{font-family:"Manrope Variable","Segoe UI",sans-serif;font-size:14px;line-height:1.55;font-variant-numeric:tabular-nums}
+.mv-site .mv-intro{min-height:auto;display:block;background:radial-gradient(ellipse at 80% 40%,#16333188,transparent 58%),#090c10}
+.mv-site .mv-intro header,.portal header{font-size:14px;padding:14px 4vw;gap:24px}
+.mv-site .mv-intro .brand,.portal .brand,.studio-head .brand{font-size:20px;letter-spacing:-.5px}
+.mv-site .mv-intro .brand small,.portal .brand small{font-size:7px;letter-spacing:2px}
+.mv-site .mv-intro nav{margin:0;font-size:14px}
+.mv-site .mv-intro header button{font-size:20px}
+.mv-site .mv-showcase{max-width:1700px;margin:auto;display:grid;grid-template-columns:minmax(0, .83fr) minmax(0,1.7fr);align-items:center;gap:4vw;padding:clamp(30px,5vw,84px) 4vw}
+.mv-site .mv-title{align-self:center;background:none;padding:0;text-shadow:none}
+.mv-site .mv-title small,.mv-caption{font-size:11px;letter-spacing:.12em;color:#78d8be;font-weight:650;text-transform:uppercase}
+.mv-site .mv-title h1{font-size:clamp(30px,3.24vw,51px);letter-spacing:-.04em;line-height:1.16;margin:18px 0}
+.mv-site .mv-title p{font-size:clamp(14px,1.1vw,17px);max-width:42ch;color:#bbc3cc;line-height:1.7}
+.mv-site .mv-title>div{font-size:14px;gap:12px;flex-wrap:wrap}
+.mv-site .mv-title a,.mv-intro .mv-start{padding:11px 17px}
+.mv-title a:not(.mv-start){border-color:#54616d}
+.mv-preview{min-width:0}
+.mv-tabs,.mv-caption,.mv-contact,.mv-contact a,.mv-caption a{display:flex;align-items:center;gap:8px}
+.mv-tabs{gap:3px;overflow:auto;padding-bottom:12px}
+.mv-site .mv-tabs button{font-size:13px;border-radius:7px;white-space:nowrap;color:#b7bfc8;font-weight:600;padding:7px 12px}
+.mv-tabs button:hover,.mv-site .mv-tabs button[aria-pressed=true]{background:#203330;color:#85e5c6}
+.mv-shot{margin:0;position:relative}
+.mv-shot>button{cursor:zoom-in;position:relative;display:block;width:100%;overflow:hidden;border:1px solid #ffffff30;border-radius:12px;background:#101216}
+.mv-preview .mv-shot>button{box-shadow:0 22px 45px #0006}
+.mv-shot img{display:block;width:100%;height:auto}
+.mv-shot i{position:absolute;right:12px;bottom:30px;background:#0c1119db;border:1px solid #ffffff35;padding:7px;color:white;border-radius:6px}
+.mv-shot dialog{margin:auto;width:min(96vw,1640px);max-width:none;background:transparent;max-height:98dvh}
+.mv-shot dialog img{object-fit:contain;max-height:94dvh;cursor:zoom-out}
+.mv-shot dialog::backdrop{background:#020507ed}
+.mv-shot dialog button{position:fixed;top:12px;right:14px;color:white;background:#16232a;border-radius:100%;padding:9px;cursor:pointer}
+.mv-caption{position:relative;justify-content:space-between;font-size:10px;color:#a8b4bb;margin-top:13px}
+.mv-caption a{font-size:13px;letter-spacing:0;text-transform:none;color:#ebac79}
+.mv-site #formats{font-size:14px;padding:16px 4vw;justify-content:center;color:#c7cfd5;gap:5vw}
+.mv-site #formats small{font-size:11px}
+.mv-site .tour{margin:0 0 40px}
+.mv-site .tour h2,.mv-site .lead-area h2,.portal .guide-sheet>h2,.mv-site .ore h2{font-size:clamp(20px,1.8vw,26px);line-height:1.3;letter-spacing:-.02em}
+.mv-site .tour a{padding:0 0 18px;overflow:hidden}
+.tour a img{width:100%;aspect-ratio:1420/860;object-fit:cover;border-bottom:1px solid var(--line)}
+.mv-site .tour h3{margin:17px 20px 6px;font-size:17px}
+.mv-site .tour p{margin:0 20px;font-size:13px}
+.mv-contact{margin:20px 0;flex-wrap:wrap;gap:14px}
+.mv-contact a{font-size:13px;font-weight:600}
+.portal .guide{grid-template-columns:244px minmax(0,1fr);gap:26px}
+.portal .guide aside{max-height:calc(100dvh - 40px);overflow-y:auto}
+.portal .guide nav button{padding:9px 10px;font-size:13px;font-weight:550;display:flex;gap:14px;align-items:baseline}
+.guide nav button span{font-size:11px;color:var(--muted)}
+.portal .guide-sheet{padding:clamp(16px,2.2vw,32px);scroll-margin-top:20px}
+.portal .guide-sheet>p{font-size:15px;max-width:82ch;color:var(--text);line-height:1.75}
+.portal .guide-sheet>small{font-size:11px;display:block;margin-top:8px;color:var(--muted)}
+.guide-sheet .mv-shot{margin-top:18px}
+.keys div{display:flex;gap:16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.keys dt{min-width:120px}
+.keys kbd{background:var(--bg);border:1px solid var(--line);padding:5px 9px;border-radius:5px}
+.csv-link{display:inline-block;margin-top:10px}
+.portal .guide-sheet .trail{border-left:3px solid #df996c}
+@media(max-width:980px){
+.mv-site .mv-showcase{grid-template-columns:1fr;gap:20px;padding:32px 5vw}
+.mv-site .mv-title br{display:none}
+.mv-site .mv-title h1 span:before{content:" "}
+.mv-site .mv-title h1{margin:10px 0}
+.mv-site .mv-title p{max-width:62ch;margin:10px 0 18px}
+.mv-site .mv-intro nav{position:static;display:flex;width:auto;padding:0;gap:16px}
+.mv-site .mv-intro header{gap:14px}
+.mv-site .mv-intro header>.mv-start{display:none}
+}
+@media(max-width:760px){
+.mv-site .mv-intro header,.portal header{flex-wrap:wrap;gap:12px;padding:12px 5vw}
+.mv-site .mv-intro nav{order:5;width:100%;overflow:auto;font-size:13px;gap:22px;padding-top:9px;border-top:1px solid #ffffff20}
+.mv-site #formats{gap:4vw;font-size:12px}
+.mv-site .mv-tabs button{font-size:12px;padding:7px 9px}
+.mv-caption{letter-spacing:.04em}
+.portal .guide{grid-template-columns:1fr;gap:14px}
+.portal .guide aside{position:static;padding:8px}
+.portal .guide-sheet>p{font-size:14px}
+.portal header .brand{width:auto}
+.portal header a:not(.brand){font-size:12px}
+.portal header .language{max-width:98px}
+.portal .guide nav button{flex-shrink:0;width:auto}
+.portal .guide .mv-shot i,.mv-site .mv-shot i{bottom:8px;right:8px}
+}
+.mobile-topic{display:none}
+.mv-site .mv-title h1{font-size:clamp(30px,3vw,46px)}
+@media(max-width:850px){
+.portal header .brand span,.mv-intro header .brand span{display:block}
+.portal header .brand{flex:1}
+.portal header a[href*="admin"],.portal header a[href*="api"]{display:none}
+.portal header .language{order:1}
+.portal header .brand{font-size:17px}
+.portal header a.bg-amber-500{order:2}
+.portal header a[href*="support"]{order:3}
+}
+@media(max-width:760px){
+.portal .guide nav{display:none}
+.portal .guide .mobile-topic{display:block;background:var(--bg);color:var(--text);width:100%;padding:11px;border-radius:7px}
+.portal header .brand{min-width:52%}
+.portal header .language{margin-left:auto}
+.portal header a.bg-amber-500{flex:1;text-align:center}
+.portal header a[href*="support"]{flex:1;text-align:center}
+.portal .guide-sheet>h2{margin-top:12px}
+.mv-site .mv-title h1{font-size:29px}
+.mv-site .mv-title br{display:block}
+.mv-site .mv-title h1 span:before{content:none}
+.mv-site .mv-title a{font-size:13px;padding:10px 12px}
+.mv-site .mv-showcase{padding-top:23px}
+.mv-site .mv-title p{font-size:13px}
+}

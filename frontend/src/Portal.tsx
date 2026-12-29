@@ -1,3 +1,4 @@
+import {words} from "./Workspace"
 import {Guide} from "./Guide"
 import {useEffect,useState} from "react"
 import {detectLang, LANGS, persistLang, t} from "./i18n"
@@ -43,19 +44,19 @@ export default function Portal({site}:{site:"docs"|"api"|"admin"}){
   load().catch(e=>{if(!ctrl.signal.aborted)fail(String(e.message))})
   return ()=>ctrl.abort()
  },[site,lang,projects])
- const title=site==="docs"?t(lang,"help"):site==="admin"?admin:"API"
+ const title=site==="docs"?words[lang][10]:site==="admin"?admin:"API"
  return <div className="portal h-screen overflow-auto">
  <header className="flex flex-wrap gap-5 items-center border-b border-[var(--line)] bg-[var(--header)] p-4">
  <a className="brand mr-auto" href={link("home",lang)}><Mark/></a>
- <a href={link("docs",lang)}>{t(lang,"help")}</a><a href={link("api",lang)}>API</a>
+ <a href={link("docs",lang)+"#support"}>{t(lang,"help")}</a><a href={link("api",lang)}>API</a>
  <a href={link("admin",lang)}>{admin}</a>
  <select className="language" aria-label="Language" value={lang} onChange={e=>{const l=e.target.value as Lang;persistLang(l);set(l)}}>
  {LANGS.map(l=><option key={l.id} value={l.id}>{l.label}</option>)}</select>
  <a className="rounded-md bg-amber-500 px-4 py-2 text-black" href={link("app",lang)}>{t(lang,"landingOpen")}</a>
  {site!=="docs"&&<button onClick={async()=>{await fetch("/api/v1/auth/logout",{method:"POST"});location.reload()}}>{t(lang,"logout")}</button>}
  </header>
- <main className="mx-auto max-w-6xl px-5 py-10 space-y-6">
- <h1 className="text-4xl font-semibold">{title}</h1>
+ <main className="mx-auto max-w-7xl px-5 py-6 space-y-5">
+ <h1 className="text-2xl font-semibold">{title}</h1>
  {site==="docs"?<Guide lang={lang}/>:error?<p role="alert">{error} · {t(lang,"networkFailed")}</p>:!groups.length?t(lang,"loading"):<>
  <input className="language w-full !max-w-full" type="search" aria-label={title} value={query} onChange={e=>search(e.target.value)} placeholder={title+" …"}/>
  {groups.map(([name,rows])=><article key={name}><h2>{name} · {rows.length}</h2>
