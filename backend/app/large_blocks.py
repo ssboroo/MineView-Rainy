@@ -97,6 +97,22 @@ def view(db,folder):
     db.execute(f"CREATE VIEW blocks AS SELECT * FROM read_parquet({quoted(folder/'blocks.parquet')})")
 
 
+def order_stages(stages):
+    if stages:
+        if not all(stages):
+            raise ValueError("Incomplete stages")
+        if all(re.fullmatch(r"0|[1-9][0-9]{0,14}",v) for v in stages):
+            stages.sort(key=int)
+        elif all(re.fullmatch(r"[0-9]{4} Q[1-4]",v) for v in stages):
+            stages.sort()
+        elif len(set(map(len,stages)))==1 and all(re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?",v) for v in stages):
+            for v in stages:
+                date.fromisoformat(v+"-01" if len(v)==7 else v)
+            stages.sort()
+        else:
+            raise ValueError("Invalid stage format")
+
+
 def prepare(folder,fmt,owner,name="blocks"):
     with engine(folder) as db:
         has_stage=normalize(db,folder,fmt)
@@ -113,19 +129,7 @@ def prepare(folder,fmt,owner,name="blocks"):
         stages=[r[0] for r in db.execute("SELECT DISTINCT stage FROM blocks LIMIT 4097").fetchall()] if has_stage else []
         if len(rocks)>4096 or len(stages)>4096 or any(len(r)>128 for r in rocks):
             raise ValueError("Maximum 4096 stages and lithologies; 128 characters per rock")
-        if stages:
-            if not all(stages):
-                raise ValueError("Incomplete stages")
-            if all(re.fullmatch(r"0|[1-9][0-9]{0,14}",v) for v in stages):
-                stages.sort(key=int)
-            elif all(re.fullmatch(r"[0-9]{4} Q[1-4]",v) for v in stages):
-                stages.sort()
-            elif len(set(map(len,stages)))==1 and all(re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?",v) for v in stages):
-                for v in stages:
-                    date.fromisoformat(v+"-01" if len(v)==7 else v)
-                stages.sort()
-            else:
-                raise ValueError("Invalid stage format")
+        order_stages(stages)
         info=dict(name=name[:255],total=total,rocks=sorted(rocks),periods=stages,bounds=stats[8:14],
                   metals=[k for i,k in enumerate(METALS) if stats[2+i]==total],
                   maxima={k:stats[5+i] or 0 for i,k in enumerate(METALS)},id=folder.name)
@@ -139,16 +143,48 @@ def prepare(folder,fmt,owner,name="blocks"):
         return info
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=128)
 def totals(folder,where,params,metal):
     """One cold scan per model and non-temporal filter. Immutable UUID directories."""
+    # Keep only unfiltered totals on disk. Immutable folders make restart reuse safe.
+    cache=folder/f"totals-v1-{metal or 'mass'}.json"
+    if where=="true" and cache.is_file():
+        try:
+            return json.loads(cache.read_text())
+        except (ValueError, OSError):
+            pass
     grade=metal or "NULL::DOUBLE"
     with engine(folder) as db:
         view(db,folder)
-        return db.execute(f"""
+        result=db.execute(f"""
             SELECT stage,count(*),sum(v),count(*)-count(density),sum(v*density),
                    sum(v*density*{grade})
             FROM (SELECT dx*dy*dz AS v,* FROM blocks WHERE {where}) GROUP BY stage""",params).fetchall()
+
+
+    if where=="true":
+        temp=folder/(uuid.uuid4().hex+".tmp")
+        try:
+            temp.write_text(json.dumps(result,allow_nan=False))
+            temp.replace(cache)
+        except OSError:
+            temp.unlink(missing_ok=True)
+    return result
+
+
+def candidate_parts(folder,info,f,included):
+    offset=0
+    for part in info.get("parts") or [info]:
+        child=folder.parent/part["id"] if "parts" in info else folder
+        if not (child/"blocks.parquet").is_file():
+            raise HTTPException(409,"Missing partition")
+        x,y,_,xx,yy,_=part["bounds"]
+        outside=f.window and (xx<f.window[0] or x>f.window[1] or yy<f.window[2] or y>f.window[3])
+        if not outside and (included is None or not included.isdisjoint(part["periods"])) and (
+                f.rock is None or f.rock in part["rocks"]) and (
+                not f.metal or f.cutoff<=part["maxima"][f.metal]):
+            yield child,offset
+        offset+=part["total"]
 
 
 def query(folder,info,f):
@@ -159,7 +195,7 @@ def query(folder,info,f):
     if f.rock is not None:
         conditions.append("lithology=?")
         params.append(f.rock)
-    if f.metal:
+    if f.metal and f.cutoff>0:
         conditions.append(f"{f.metal}>=?")
         params.append(f.cutoff)
     if f.window:
@@ -179,26 +215,100 @@ def query(folder,info,f):
         conditions.append(("stage::BIGINT" if numeric else "stage")+op+"?")
         params.append(int(f.stage) if numeric else f.stage)
     where=" AND ".join(conditions)
-    groups=[r for r in totals(folder,base,values,f.metal) if included is None or r[0] in included]
-    count,vol,missing,tonnes,weighted=(sum(r[k] or 0 for r in groups) for k in range(1,6))
-    avg=weighted/tonnes if f.metal and tonnes else None
-    with engine(folder) as db:
-        view(db,folder)
-        def sample(table):
-            # Different hash seed from the candidate pool.
-            cur=db.execute(f"SELECT * FROM {table} WHERE {where} ORDER BY hash(rid,17) LIMIT {CAP}",params)
-            fields=[d[0] for d in cur.description]
-            return [dict(zip(fields,row)) for row in cur.fetchall()]
+    count=missing=0
+    vol=tonnes=weighted=0.
+    matched=[]
+    for child,offset in candidate_parts(folder,info,f,included):
+        groups=[r for r in totals(child,base,values,f.metal) if included is None or r[0] in included]
+        n,v,m,t,w=(sum(r[k] or 0 for r in groups) for k in range(1,6))
+        if n:
+            matched.append((child,offset,n))
+            count+=n
+            vol+=v
+            missing+=m
+            tonnes+=t
+            weighted+=w
 
-        rows=[]
-        if count>CAP:
-            rows=sample(f"read_parquet({quoted(folder/'pool.parquet')})")
-        if len(rows)<min(count,CAP):
-            rows=sample("blocks")
-        summary=dict(total=info["total"],blockCount=count,volumeM3=vol,missingDensity=missing,
-                     tonnage=None if missing else tonnes,averageGrade=None if missing else avg,
-                     gradeUnit="g/t" if f.metal=="au" else "%" if f.metal else None)
-        return dict(summary=summary,selected=rows)
+    def sample(db,path,limit,offset):
+        sql=f"""SELECT * FROM read_parquet({quoted(path)}) WHERE {where}
+                ORDER BY hash(rid,{offset+17}) LIMIT {limit}"""
+        cur=db.execute(sql,params)
+        fields=[d[0] for d in cur.description]
+        return [dict(zip(fields,row)) for row in cur.fetchall()]
+
+    rows=[]
+    cumulative=0
+    if matched:
+        with engine(folder) as db:
+            for child,offset,n in matched:
+                # Cumulative allocation conserves the cap and weights unequal partitions by matches.
+                cumulative+=n
+                limit=cumulative*min(CAP,count)//count-len(rows)
+                if not limit:
+                    continue
+                batch=sample(db,child/"pool.parquet",limit,offset) if n>limit else []
+                if len(batch)<limit:
+                    batch=sample(db,child/"blocks.parquet",limit,offset)
+                if len(batch)!=limit:
+                    raise HTTPException(409,"Partition changed; reimport the model")
+                for row in batch:
+                    row["rid"]+=offset
+                rows.extend(batch)
+    summary=dict(total=info["total"],blockCount=count,volumeM3=vol,missingDensity=missing,
+                 tonnage=None if missing else tonnes,
+                 averageGrade=weighted/tonnes if f.metal and tonnes and not missing else None,
+                 gradeUnit="g/t" if f.metal=="au" else "%" if f.metal else None)
+    return dict(summary=summary,selected=rows)
+
+
+class Assembly(BaseModel):
+    name: str = Field(min_length=1,max_length=255)
+    ids: list[str] = Field(min_length=2,max_length=128)
+
+
+def combine(parts):
+    if any("parts" in p for p in parts):
+        raise ValueError("Nested models are not supported")
+    if len({p["id"] for p in parts})!=len(parts):
+        raise ValueError("Duplicate partition")
+    if len({bool(p["periods"]) for p in parts})>1:
+        raise ValueError("Cannot mix scheduled and unscheduled partitions")
+    stages=sorted({s for p in parts for s in p["periods"]})
+    rocks=sorted({s for p in parts for s in p["rocks"]})
+    if len(rocks)>4096 or len(stages)>4096:
+        raise ValueError("Too many categories")
+    order_stages(stages)
+    boxes=[p["bounds"] for p in parts]
+    for i,a in enumerate(boxes):
+        for b in boxes[:i]:
+            if all(min(a[k+3],b[k+3])>max(a[k],b[k]) for k in range(3)):
+                raise ValueError("Overlapping partition bounds")
+    bounds=[(min if k<3 else max)(b[k] for b in boxes) for k in range(6)]
+    return dict(parts=parts,total=sum(p["total"] for p in parts),bounds=bounds,
+                metals=[m for m in METALS if all(m in p["metals"] for p in parts)],
+                maxima={m:max(p["maxima"][m] for p in parts) for m in METALS},
+                rocks=rocks,periods=stages)
+
+
+@router.post("/combine")
+def assemble(body:Assembly,principal:dict=Depends(optional_principal)):
+    with SCAN:
+        parts=[owned(key,principal)[1] for key in body.ids]
+        try:
+            info=combine(parts)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        folder=directory()/uuid.uuid4().hex
+        info.update(name=body.name,id=folder.name)
+        folder.mkdir()
+        try:
+            temp=folder/"draft.json"
+            temp.write_text(json.dumps(dict(owner=principal["id"],info=info)))
+            temp.rename(folder/"meta.json")
+        except OSError as exc:
+            shutil.rmtree(folder,ignore_errors=True)
+            raise HTTPException(507,"Storage unavailable") from exc
+        return info
 
 
 @router.post("")
@@ -238,7 +348,7 @@ def models(principal:dict=Depends(optional_principal)):
             continue
         if meta["owner"]==principal["id"]:
             data=meta["info"]
-            found.append(dict(id=data["id"],name=data.get("name","blocks"),total=data["total"]))
+            found.append(dict(id=data["id"],name=data.get("name","blocks"),total=data["total"],parts=len(data.get("parts",[]))))
     return found
 
 
@@ -272,5 +382,9 @@ def select(key:str,body:Selection,principal:dict=Depends(optional_principal)):
 def remove(key:str,principal:dict=Depends(optional_principal)):
     with SCAN:
         folder,_=owned(key,principal)
+        for path in directory().glob("*/meta.json"):
+            meta=json.loads(path.read_text())
+            if any(part["id"]==key for part in meta["info"].get("parts",[])):
+                raise HTTPException(409,"Remove combined model first")
         shutil.rmtree(folder)
         return {"deleted":True}
