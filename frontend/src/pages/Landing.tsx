@@ -1,13 +1,15 @@
 import { Mark, link } from "../Brand";
 import { useState } from "react";
-import { detectLang, LANGS, persistLang, t, type I18nKey } from "../i18n";
+import { detectLang, LANGS, persistLang, t } from "../i18n";
 import type { Lang } from "../types";
 
-const FEATURES: I18nKey[] = ["landingFeat1", "landingFeat2", "landingFeat3", "landingFeat4"];
+import {Guide} from "../Guide"
 
 export default function Landing() {
   const [lang, setLang] = useState<Lang>(() => detectLang());
   const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("mineview.theme") === "light" ? "light" : "dark"));
+  const [failed,fail]=useState(false)
+  const [busy,wait]=useState(false)
   const [sent, setSent] = useState(false);
   document.documentElement.dataset.theme = theme;
 
@@ -26,7 +28,7 @@ export default function Landing() {
     <section className="mv-intro">
       <header>
         <a href={link("home",lang)} className="brand"><Mark/></a>
-        <nav><a href="#product">{product}</a><a href="#formats">{formats}</a><a href={link("docs",lang)}>{t(lang,"help")}</a></nav>
+        <nav><a href="#product">{product}</a><a href="#demo">{demo}</a><a href={link("docs",lang)}>{t(lang,"help")}</a></nav>
         <button aria-label={t(lang,theme==="dark"?"themeLight":"themeDark")} onClick={()=>{const next=theme==="dark"?"light":"dark";setTheme(next);localStorage.setItem("mineview.theme",next)}}>{theme==="dark"?"☾":"☀"}</button>
         <select aria-label="Language" value={lang} onChange={e=>{const id=e.target.value as Lang;persistLang(id);setLang(id)}}>
         {LANGS.map(item=><option key={item.id} value={item.id}>{item.id===lang?item.id.toUpperCase():item.label}</option>)}</select>
@@ -35,31 +37,26 @@ export default function Landing() {
       <div className="mv-title">
         <h1>{first}<br/><span>{second}</span></h1>
         <p>{body}</p>
-        <div><a className="mv-start" href={launch}>{open}</a><a href="#demo">{demo}</a></div>
+        <div><a className="mv-start" href={launch}>{open}</a><a href="#product">{t(lang,"blockModel")} ↓</a></div>
       </div>
-      <div id="formats"><small>{formats}</small>{["DXF","LAS","OMF","CSV","GeoTIFF"].map(x=><span key={x}>{x}</span>)}</div>
+      <div id="formats"><small>{formats}</small>{["DXF","LAS","OMF","CSV","Parquet"].map(x=><span key={x}>{x}</span>)}</div>
     </section>
     <main id="product" className="mx-auto max-w-7xl px-6 py-10">
-      <h2 className="text-3xl font-semibold">{t(lang,"landingTitle")}</h2>
-      <p className="mt-3">{t(lang,"landingBody")}</p>
-      <div className="mt-4 flex gap-5"><a href={link("docs",lang)}>{t(lang,"help")}</a><a href={link("api",lang)}>API</a></div>
-      <div className="mt-12 grid gap-4 md:grid-cols-2">
-          {FEATURES.map((key) => (
-            <div key={key} className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-4">{t(lang, key)}</div>
-          ))}
-        </div>
-        <form
-          id="demo"
-          className="mt-12 max-w-lg space-y-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5"
+      <Guide lang={lang} summary/>
+      <section className="lead-area" id="demo">
+       <div><h2>{demo}</h2><p>{t(lang,"landingBody")}</p><a href={link("docs",lang)}>{t(lang,"help")} ↗</a>　<a href={link("api",lang)}>API ↗</a></div>
+       <form className="space-y-3"
           onSubmit={async (event) => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            const res = await fetch("/api/v1/leads", {
+            wait(true); fail(false); setSent(false)
+            try {const res = await fetch("/api/v1/leads", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ name: data.get("name"), email: data.get("email"), company: data.get("company"), message: data.get("message") }),
             });
-            if (res.ok) setSent(true);
+            if(!res.ok) throw Error()
+            setSent(true)} catch {fail(true)} finally {wait(false)}
           }}
         >
           <h2 className="text-lg font-medium">{t(lang, "landingDemo")}</h2>
@@ -67,9 +64,10 @@ export default function Landing() {
           <input name="email" type="email" required placeholder="email" className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />
           <input name="company" placeholder={t(lang, "leadCompany")} className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />
           <textarea name="message" rows={3} placeholder={t(lang, "leadMessage")} className="w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-3 py-2" />
-          <button className="rounded-md bg-amber-500 px-4 py-2 font-medium text-slate-950" type="submit">{t(lang, "send")}</button>
+          <button disabled={busy} className="rounded-md bg-amber-500 px-4 py-2 font-medium text-slate-950" type="submit">{t(lang, "send")}</button>
           {sent && <p className="text-sm text-emerald-400">{t(lang, "leadThanks")}</p>}
-        </form>
+        {failed && <p role="alert">{t(lang,"networkFailed")} · <a href="mailto:business@rainy.studio">business@rainy.studio</a></p>}
+        </form></section>
         <footer className="mt-10 border-t border-[var(--line)] py-6">Rainy Studio · <a href="mailto:business@rainy.studio">business@rainy.studio</a></footer>
       </main>
     </div>
