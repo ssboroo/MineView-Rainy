@@ -38,7 +38,8 @@ export default function Portal({site}:{site:"docs"|"api"|"admin"}){
    }else{
     const audit=await get("audit?limit=50")
     const data=await get("projects")
-    show([[projects,data.items],[t(lang,"audit"),audit.items]])
+    const inbox=await get("leads").catch(()=>null)
+    show([[t(lang,"landingDemo"),inbox?.items??[]],[projects,data.items],[t(lang,"audit"),audit.items]])
    }
   }
   load().catch(e=>{if(!ctrl.signal.aborted)fail(String(e.message))})

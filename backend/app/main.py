@@ -16,7 +16,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from . import demo_mail
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -231,20 +232,19 @@ def auth_me(principal: dict = Depends(optional_principal)) -> dict:
 
 
 @app.post("/api/v1/leads")
-def create_lead(body: dict) -> dict:
-    lead = {
-        "id": new_id(),
-        "name": body.get("name") or "",
-        "email": body.get("email") or "",
-        "company": body.get("company") or "",
-        "message": body.get("message") or "",
-        "createdAt": utcnow().isoformat(),
-    }
-    if not lead["email"]:
-        raise HTTPException(status_code=400, detail="email is required")
-    get_store().put("lead", lead["id"], lead)
+def create_lead(body: dict, tasks: BackgroundTasks) -> dict:
+    lead = {**demo_mail.fields(body), "id": new_id(), "createdAt": utcnow().isoformat()}
+    store = get_store()
+    store.put("lead", lead["id"], lead)
     record_audit("lead.create", lead["email"], {"id": lead["id"]})
+    if settings.demo_topic_arn:
+        tasks.add_task(demo_mail.notify, store, lead, settings.demo_topic_arn)
     return lead
+
+
+@app.get("/api/v1/leads")
+def demo_inbox(_: dict = Depends(require_role("admin"))) -> dict:
+    return {"items": sorted(get_store().list("lead"), key=lambda row: row["createdAt"], reverse=True)}
 
 
 @app.get("/api/v1/license", response_model=LicenseResponse)

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     sqlite_path: str = str(ROOT / "data" / "mineview.sqlite")
     local_data_dir: str = str(ROOT / "data")
     aws_region: str = "us-east-1"
+    demo_topic_arn: str = ""
     aws_s3_bucket: str = ""
     aws_cloudfront_domain: str = ""
     local_signing_secret: str = "mineview-local-dev"
