@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "6.0.0",
     "@kitware/vtk.js": "^38.3.8",
     "@loaders.gl/core": "^4.5.5",
     "@loaders.gl/las": "^4.5.5",
