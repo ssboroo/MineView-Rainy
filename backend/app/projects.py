@@ -45,7 +45,7 @@ def ensure_demo_project() -> dict[str, Any]:
 
 def list_projects() -> list[dict[str, Any]]:
     items = get_store().list("project")
-    if not items:
+    if not items and not get_store().settings.mineview_production:
         return [ensure_demo_project()]
     return items
 
@@ -79,6 +79,8 @@ def create_project(body: dict[str, Any], actor: str = "api") -> dict[str, Any]:
 
 def patch_project(project_id: str, body: dict[str, Any], actor: str = "api") -> dict[str, Any]:
     project = get_project(project_id)
+    if "quotaBytes" in body and (type(body["quotaBytes"]) is not int or body["quotaBytes"] < max(1,project.get("usedBytes",0))):
+        raise HTTPException(422, "Invalid quota")
     for key in ("name", "description", "epsg", "lon", "lat", "elev", "quotaBytes"):
         if key in body and body[key] is not None:
             project[key] = body[key]

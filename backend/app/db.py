@@ -24,6 +24,17 @@ def sqlite_serialized(method):
     return call
 
 
+def _fields(kind):
+    if kind == "project":
+        return ('id,name,description,created_at AS "createdAt",epsg,quota_bytes AS "quotaBytes",'
+                'ST_X(geom) AS lon,ST_Y(geom) AS lat,ST_Z(geom) AS elev,'
+                '(SELECT COALESCE(SUM(size),0) FROM datasets WHERE project_id=projects.id) AS "usedBytes"')
+    if kind == "dataset":
+        return ('id,name,format,size,created_at AS "createdAt",project_id AS "projectId",'
+                'source_software AS "sourceSoftware",object_key AS "objectKey"')
+    return "*"
+
+
 class SpatialStore:
     """PostGIS when available, otherwise SQLite fallback for local dev/tests."""
 
@@ -76,6 +87,8 @@ class SpatialStore:
                           created_at TEXT NOT NULL,
                           geom geometry(PointZ, 4326)
                         );
+                        ALTER TABLE projects ADD COLUMN IF NOT EXISTS epsg INTEGER NOT NULL DEFAULT 32648;
+                        ALTER TABLE projects ADD COLUMN IF NOT EXISTS quota_bytes BIGINT NOT NULL DEFAULT 5368709120;
                         CREATE TABLE IF NOT EXISTS datasets (
                           id TEXT PRIMARY KEY,
                           project_id TEXT NOT NULL,
@@ -184,10 +197,10 @@ class SpatialStore:
                     conn.execute(
                         text(
                             """
-                            INSERT INTO projects (id, name, description, created_at, geom)
-                            VALUES (:id, :name, :description, :created_at,
+                            INSERT INTO projects (id, name, description, created_at, epsg, quota_bytes, geom)
+                            VALUES (:id, :name, :description, :created_at, :epsg, :quota_bytes,
                               ST_SetSRID(ST_MakePoint(:lon, :lat, :elev), 4326))
-                            ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
+                            ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, epsg = EXCLUDED.epsg, quota_bytes = EXCLUDED.quota_bytes, geom = EXCLUDED.geom
                             """
                         ),
                         {
@@ -195,6 +208,8 @@ class SpatialStore:
                             "name": payload.get("name"),
                             "description": payload.get("description", ""),
                             "created_at": payload.get("createdAt"),
+                            "epsg": payload.get("epsg", 32648),
+                            "quota_bytes": payload.get("quotaBytes", 5368709120),
                             "lon": payload.get("lon", 106.8522),
                             "lat": payload.get("lat", 43.0078),
                             "elev": payload.get("elev", 1200),
@@ -254,7 +269,7 @@ class SpatialStore:
                         return None
                     payload = row["payload"]
                     return payload if isinstance(payload, dict) else json.loads(payload)
-                row = conn.execute(text(f"SELECT * FROM {table} WHERE id = :id"), {"id": id_}).mappings().first()
+                row = conn.execute(text(f"SELECT {_fields(kind)} FROM {table} WHERE id = :id"), {"id": id_}).mappings().first()
                 return dict(row) if row else None
         if self.engine is not None:
             with self.engine.connect() as conn:
@@ -276,7 +291,7 @@ class SpatialStore:
                         payload = row["payload"]
                         out.append(payload if isinstance(payload, dict) else json.loads(payload))
                     return out
-                rows = conn.execute(text(f"SELECT * FROM {table}")).mappings().all()
+                rows = conn.execute(text(f"SELECT {_fields(kind)} FROM {table}")).mappings().all()
                 return [dict(r) for r in rows]
         if self.engine is not None:
             with self.engine.connect() as conn:

@@ -111,6 +111,7 @@ def create_token(user: dict[str, Any], expires_s: int = 12 * 3600) -> str:
     now = int(time.time())
     payload = {
         "sub": user["id"],
+        "sv": user.get("sessionVersion"),
         "email": user["email"],
         "role": user["role"],
         "iat": now,
@@ -151,7 +152,7 @@ def register_user(email: str, password: str, role: str = "engineer") -> dict[str
 def login_user(email: str, password: str) -> dict[str, Any]:
     email = email.strip().lower()
     for user in get_store().list("user"):
-        if user.get("email") == email and verify_password(password, user.get("password_hash", "")):
+        if not user.get("disabled") and user.get("email") == email and verify_password(password, user.get("password_hash", "")):
             public = {k: v for k, v in user.items() if k != "password_hash"}
             public["token"] = create_token(user)
             return public
@@ -180,7 +181,7 @@ def current_principal(
     if token:
         payload = decode_token(token)
         user = get_store().get("user", payload.get("sub", ""))
-        if not user:
+        if not user or user.get("disabled") or user.get("sessionVersion") != payload.get("sv"):
             raise HTTPException(status_code=401, detail="Unknown user")
         return {**{k: v for k, v in user.items() if k != "password_hash"}, "kind": "jwt"}
     return None

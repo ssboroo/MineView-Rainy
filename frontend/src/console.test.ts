@@ -13,7 +13,7 @@ test('localized model plates',async()=>{
 for(const {id} of LANGS)for(const name of ['studio','split','section','csv','report']){
  await act(async()=>root.render(h(Plate,{lang:id,title:name,name})))
  expect(el.textContent).not.toMatch(/NaN|undefined|Infinity/)
- expect(el.querySelector('svg')).toBeTruthy()
+ expect(el.querySelector('img')?.getAttribute('src')).toBe('/workspace/'+name+'.jpg')
 }
 })
 test('project change, access gate and schema',async()=>{

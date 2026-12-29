@@ -221,7 +221,7 @@ export class MineViewer {
     rim.position.set(-0.2, 0.9, 0.55);
     this.scene.add(rim);
     this.scene.add(this.root, this.overlay, this.gisGroup, this.compareGroup);
-    this.octree = new OctreeTileLoader("openpit-blocks");
+    this.octree = new OctreeTileLoader("openpit-blocks");this.octree.group.visible=false;
     this.scene.add(this.octree.group);
     this.bind();
     this.resize();
@@ -375,9 +375,9 @@ export class MineViewer {
 
   importedSources(): readonly BlockSource[] {return this.imports;}
 
-  async addFiles(files: File[],savedId?:string,shared=false): Promise<void> {
+  async addFiles(files: File[],savedId?:string,shared=false,epsg=32648): Promise<void> {
     // Parse the entire batch before removing the previous demo scene.
-    const batch=await loadBatch(files,savedId,shared);
+    const batch=await loadBatch(files,savedId,shared,epsg);
     if (this.projectId !== "custom") {
       this.clearScene();
       this.projectId="custom";

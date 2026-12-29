@@ -15,7 +15,7 @@ const copy={
     "Дараагийн алхам",
     "Тохирох заавар олдсонгүй.",
     "Блок загвартай ажиллах",
-    "Энд жишээг нэвтрэхгүй туршина. Өөрийн файлтай ажиллахдаа Программ нээх товчийг дарж, байгууллагаас олгосон имэйл, нууц үгээр нэвтэрнэ.",
+    "Программ нээх товчийг дарж байгууллагын бүртгэлээр нэвтэрнэ. Ажлын талбар хоосон нээгдэнэ. Файл оруулахаасаа өмнө эх өгөгдлийн EPSG кодыг сонгоно.",
     "Жишээ CSV файлыг татаж, Импорт цэсээр нээнэ. Эхний мөрийн нэрийг хэвээр үлдээнэ. xc, yc, zc нь блокийн төв, dx, dy, dz нь талуудын урт, cu нь зэсийн агуулгыг хувиар илэрхийлнэ.",
     "Зүүн самбараас оруулсан файлаа олно. Нэрийн хажуугийн товчоор давхаргыг асааж, загвар дэлгэцээс гарсан бол Давхарга руу ойртох командыг сонгоно.",
     "Баруун самбарын Агуулга хэсэгт Cu сонгоно. Босгыг 0-ээс 0.50% болгоно. 0.50%-тай тэнцүү блокууд үлдэнэ. Бүх блок алга болбол босгыг буцааж бууруулна.",
@@ -33,7 +33,7 @@ const copy={
     "Next step",
     "No matching topics.",
     "Working with a block model",
-    "Try the example here without signing in. For your own files, open Studio and sign in with your organization’s email and password.",
+    "Studio starts empty. Choose your source EPSG before importing. For your own files, open Studio and sign in with your organization’s email and password.",
     "Download the CSV and choose Import. Keep the header row. xc, yc, zc mark the center of each block, dx, dy, dz are its dimensions and cu is copper grade in percent.",
     "Find your file in Layers on the left. Toggle the eye icon to show it. Use Focus layer if it is outside the current view.",
     "In Grade on the right, select Cu. Raise the cutoff from 0 to 0.50%. Blocks exactly at 0.50% remain. Lower the cutoff if nothing is visible.",
@@ -235,37 +235,13 @@ const details={
     "Verifique densidades ausentes ou ≤0 e teores ausentes ou negativos."
   ]
 }
-export function Example({lang}:{lang:Lang}){
- const [cut,set]=useState(50)
- const [title,body,sample,download]=copy[lang]
- const rows=blocks.filter(b=>b.grade>=cut)
- return <section className="ore">
- <div className="ore-render">
- <div className="ore-meta"><span>◉　{sample}</span><span>Cu %</span></div>
- <svg viewBox="0 0 500 300" role="img" aria-label={t(lang,"blockModel")+" · "+rows.length}>
- <g fill="none" stroke="#273842">{Array.from({length:19},(_,i)=><path key={i} d={"M"+(210+20*i)+" "+(10+10*i)+"l-360 180 M"+(210-20*i)+" "+(10+10*i)+"l360 180"}/>)}</g>
- {rows.map(({x,y,z,grade})=><g key={x+12*y+96*z} transform={"translate("+(210+20*(x-y))+" "+(66+10*(x+y)-14*z)+")"} fill={grade<25?"#20505d":grade<50?"#318779":grade<75?"#8dc6ad":grade<100?"#e1b17c":"#e77c3b"} stroke="#0a151b" strokeWidth=".85">
- <path d="M-20 0L0 -10L20 0V14L0 24L-20 14Z"/>
- <path fill="#000" fillOpacity=".17" d="M-20 0L0 10V24L-20 14Z"/>
- <path fill="#000" fillOpacity=".4" d="M20 0L0 10V24L20 14Z"/>
- </g>)}</svg>
- <div className="ore-scale"><i/><div>{["0","0.25","0.50","0.75","1.00","1.30"].map(n=><span key={n}>{n}</span>)}</div></div>
- </div>
- <div className="ore-control"><h2>{title}</h2><p>{body}</p>
- <label>{t(lang,"cutoff")} <strong>{(cut/100).toFixed(2)}%</strong>
- <input type="range" min="0" max="130" step="5" value={cut} onChange={e=>set(+e.target.value)}/></label>
- <div aria-live="polite" className="ore-values"><span>{t(lang,"visibleBlocks")}<b>{rows.length} / 288</b></span><span>{t(lang,"volume")}<b>{(rows.length*500).toLocaleString(lang)} m³</b></span></div>
- <div className="ore-links"><a href={file} download="MineView-Cu.csv">↓　{download}</a><button onClick={()=>set(50)}>↺ {t(lang,"reset")}</button></div>
- </div></section>
-}
-
 export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  const sheet=useRef<HTMLDivElement>(null)
  const c=copy[lang]
  const [q,search]=useState("")
  const w=words[lang], d=details[lang]
  const topics=[
-  ["access",t(lang,"login"),c[8],"studio"],
+  ["access",t(lang,"login"),c[8],""],
   ["schema",w[7],d[0],""],
   ["import",t(lang,"upload"),c[9],"import"],
   ["layers",t(lang,"layers"),c[10],"studio"],
@@ -275,7 +251,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
   ["grade",t(lang,"tabGrade"),c[11],"grade"],
   ["report",t(lang,"tabReport"),c[12],"report"],
   ["large",w[8],d[4],""],
-  ["export",w[9],d[5],"csv"],
+  ["export",w[9],d[5],"report"],
   ["share",t(lang,"share"),c[13],"share"],
   ["keys",t(lang,"shortcuts"),"",""],
   ["support",c[14],c[15],""]
@@ -291,7 +267,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  if(summary)return <>
  <div className="tour"><h2>{w[10]}</h2><div>{[2,5,8].map(i=><a key={i} href={link("docs",lang)+"#"+topics[i].id}>
  <Plate lang={lang} name={topics[i].shot} title={topics[i].name}/><h3>{topics[i].name} ↗</h3><p>{topics[i].body}</p></a>)}</div></div>
- <Example lang={lang}/>
+
  </>
  const number=(n:number)=>String(n+1).padStart(2,"0")
  const id=current?.id
@@ -308,8 +284,8 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  {id==="keys"&&<dl className="keys">{([["R","reset"],["M","measurement"],["C","clipping"],["A","annotations"],["Ctrl / ⌘ + K","searchPalette"],["?","help"],["Esc","close"]] as const).map(([key,label])=><div key={key}><dt><kbd>{key}</kbd></dt><dd>{t(lang,label)}</dd></div>)}</dl>}
  {id==="report"&&<p className="trail">Cu ≥ 0.50%　·　94 / 288　·　47 000 m³ × 2.6 t/m³ = 122 200 t</p>}
  {id==="large"&&<pre>Parquet · CSV · DAT · TSV{"\n"}X Y Z · DX DY DZ · Density · Cu · Lithology · Stage{"\n"}Stage → 2026 Q1 / 2026-01 / 2026-01-01</pre>}
- {current.shot&&<><Shot name={current.shot} title={current.name} lang={lang}/><small>{w[5]}　·　{lang.toUpperCase()}　·　<a target="_blank" rel="noopener" href={"/workspace/"+current.shot+".jpg"}>Studio · MN ↗</a></small></>}
- {id==="grade"&&<Example lang={lang}/>}
+ {current.shot&&<><Shot name={current.shot} title={current.name} lang={lang}/></>}
+
  <div className="ore-links"><a href={link("app",lang)}>{t(lang,"landingOpen")} ↗</a>
  {current.i<topics.length-1&&<button onClick={()=>select(current.i+1)}>{c[5]} · {topics[current.i+1].name} →</button>}</div>
  </div>}</div>

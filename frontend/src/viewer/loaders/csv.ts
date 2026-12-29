@@ -128,17 +128,17 @@ export function csvToObject(table: CsvTable, mapping = detectCsv(table)): Group 
     const colors: number[] = [];
     const grades: number[] = [];
     const color = new Color();
-    for (const row of table.rows) {
+    for (const [i,row] of table.rows.entries()) {
       const x = num(row, mapping.x);
       const y = num(row, mapping.y);
       const z = num(row, mapping.z);
-      if (![x, y, z].every(Number.isFinite)) continue;
+      if (![x, y, z].every(Number.isFinite)) throw Error("CSV row "+(i+2)+": invalid XYZ");
       positions.push(x, y, z);
       const g = num(row, mapping.grade);
       grades.push(Number.isFinite(g) ? g : 0);
     }
-    const minG = Math.min(...grades, 0);
-    const maxG = Math.max(...grades, 1);
+    const minG = grades.reduce((a,b)=>Math.min(a,b),0);
+    const maxG = grades.reduce((a,b)=>Math.max(a,b),1);
     for (const g of grades) {
       rampColor((g - minG) / Math.max(1e-6, maxG - minG), color);
       colors.push(color.r, color.g, color.b);

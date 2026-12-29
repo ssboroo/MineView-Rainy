@@ -1,3 +1,61 @@
+import proj4 from "proj4"
+import {definitions} from "../../engines/project"
+import {Line,LineBasicMaterial,Points,PointsMaterial,Vector3} from "three"
+
+function geoLayer(data:any,epsg:number){
+  if(!definitions[epsg])throw Error("Unsupported EPSG "+epsg)
+  const project=proj4("EPSG:4326",definitions[epsg])
+  const group=new Group()
+  function point(c:number[]){
+    if(!Array.isArray(c)||c.length<2||!c.every(Number.isFinite)||Math.abs(c[0])>180||Math.abs(c[1])>90)throw Error("GeoJSON: WGS84 longitude, latitude required")
+    const [x,y]=project.forward([c[0],c[1]])
+    return new Vector3(x,y,c[2]??0)
+  }
+  function draw(g:any){
+    const c=g?.coordinates
+    switch(g?.type){
+      case "FeatureCollection":g.features.forEach(draw);break
+      case "Feature":draw(g.geometry);break
+      case "GeometryCollection":g.geometries.forEach(draw);break
+      case "Point":case "MultiPoint":{
+        const vertices=g.type==="Point"?[point(c)]:c.map(point)
+        group.add(new Points(new BufferGeometry().setFromPoints(vertices),new PointsMaterial({color:0x6adbc3,size:4,sizeAttenuation:false})))
+        break
+      }
+      case "LineString":case "Polygon":case "MultiLineString":{
+        const rings=g.type==="LineString"?[c]:c
+        for(const ring of rings){
+          if(ring.length<2)throw Error("GeoJSON: short line")
+          if(g.type==="Polygon"&&(ring.length<4||!ring[0].every((v:number,i:number)=>v===ring.at(-1)[i])))throw Error("GeoJSON: open polygon")
+          group.add(new Line(new BufferGeometry().setFromPoints(ring.map(point)),new LineBasicMaterial({color:0x5bc6ac})))
+        }
+        break
+      }
+      case "MultiPolygon":for(const coordinates of c)draw({type:"Polygon",coordinates});break
+      default:throw Error("Invalid GeoJSON geometry")
+    }
+  }
+  draw(data)
+  return group
+}
+
+function validateGroup(group:Group){
+  let count=0
+  group.traverse(obj=>{
+    const geo=(obj as Mesh).geometry
+    if(!geo)return
+    const p=geo.getAttribute("position")
+    if(!p?.count||p.itemSize!==3||!Number.isInteger(p.count))throw Error("Empty or incomplete XYZ data")
+    for(let i=0;i<p.count;i++){
+      if(!Number.isFinite(p.getX(i)+p.getY(i)+p.getZ(i)))throw Error("Invalid XYZ at vertex "+(i+1))
+    }
+    const index=geo.index
+    if(index)for(let i=0;i<index.count;i++)if(index.getX(i)>=p.count)throw Error("Invalid vertex index")
+    if((obj as Mesh).isMesh&&(index?.count??p.count)%3)throw Error("Incomplete triangle")
+    count+=p.count
+  })
+  if(!count)throw Error("No geometry")
+}
 import {
   BufferGeometry,
   Group,
@@ -38,13 +96,13 @@ function meshFromGeometry(geo: BufferGeometry, layerId: string, color: string): 
   return mesh;
 }
 
-export async function loadUserFile(file: File): Promise<{ group: Group; layerName: string }> {
+export async function loadUserFile(file: File,epsg=32648): Promise<{ group: Group; layerName: string }> {
   const name = file.name;
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const group = new Group();
   group.name = name;
 
-  if (ext === "csv" || ext === "dat") {
+  if (ext === "csv" || ext === "tsv" || ext === "dat") {
     const table = parseCsv(await file.text());
     const obj = csvToObject(table);
     group.add(obj);
@@ -61,8 +119,8 @@ export async function loadUserFile(file: File): Promise<{ group: Group; layerNam
   if (ext === "json" || ext === "geojson") {
     const text = await file.text();
     const parsed = JSON.parse(text) as { type?: string; features?: unknown };
-    if (parsed.type === "FeatureCollection" || parsed.features) {
-      group.userData.geojson = parsed;
+    if (ext==="geojson" || parsed.type || parsed.features) {
+      group.add(geoLayer(parsed,epsg));
       return { group, layerName: name };
     }
     group.add(parseMeshJson(text));
@@ -141,11 +199,14 @@ export function storedToFile(stored: { name: string; mime: string; data: string 
   return new File([bytes], stored.name, { type: stored.mime });
 }
 
-export async function loadBatch(files: File[],savedId?:string,shared=false) {
+export async function loadBatch(files: File[],savedId?:string,shared=false,epsg=32648) {
   const batch=[];
+  if(!files.length)throw Error("No files");
   const drill:CsvTable[]=[];
   const names:string[]=[];
   for(const file of files){
+    try{
+    if(!file.size&&!savedId)throw Error("Empty file");
     const tableFile=/\.(csv|dat|tsv)$/i.test(file.name);
     const bigTable=!shared && tableFile && file.size>=8*1024*1024;
     if(shared && /\.parquet$/i.test(file.name))throw Error("Server model sharing unavailable");
@@ -154,17 +215,25 @@ export async function loadBatch(files: File[],savedId?:string,shared=false) {
       batch.push({file,loaded:{group:await loadLarge(file,savedId),layerName:file.name}});
     }else if(tableFile){
       const table=parseCsv(await file.text());
+      if(!table.rows.length)throw Error("No data rows")
+      const headers=table.headers.map(h=>h.trim().toLowerCase())
+      if(headers.some(h=>!h)||new Set(headers).size!==headers.length)throw Error("Empty or duplicate column")
+      const bad=table.rows.findIndex(r=>r.length!==headers.length)
+      if(bad!==-1)throw Error("Row "+(bad+2)+": expected "+headers.length+" columns")
       const mapping=detectCsv(table);
       if(["collars","survey","intervals"].includes(mapping.kind)){
         drill.push(table);names.push(file.name);continue;
       }
       batch.push({file,loaded:{group:csvToObject(table,mapping),layerName:file.name}});
-    }else batch.push({file,loaded:await loadUserFile(file)});
+    }else batch.push({file,loaded:await loadUserFile(file,epsg)});
+    validateGroup(batch[batch.length-1].loaded.group)
+    }catch(e){throw Error(file.name+" · "+(e instanceof Error?e.message:String(e)))}
+
   }
   if(drill.length){
     const name=names.join(" + ");
     const group=drillGroup(drill);
-    group.userData.drill=true;
+    validateGroup(group);group.userData.drill=true;
     batch.push({file:{name},loaded:{group,layerName:name}});
   }
   return batch;

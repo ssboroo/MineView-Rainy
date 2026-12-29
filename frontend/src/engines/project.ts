@@ -1,7 +1,7 @@
 import proj4 from "proj4";
 import type {ImportedBlock} from "../viewer/importedBlocks";
 
-const definitions: Record<number,string>={
+export const definitions: Record<number,string>={
   32648:"+proj=utm +zone=48 +datum=WGS84 +units=m",
   32719:"+proj=utm +zone=19 +south +datum=WGS84 +units=m",
   28350:"+proj=utm +zone=50 +south +ellps=GRS80 +units=m",

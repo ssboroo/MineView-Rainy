@@ -1,10 +1,10 @@
 import { BufferAttribute, BufferGeometry, Color, Points, PointsMaterial } from "three";
-import { load } from "@loaders.gl/core";
+import { parse } from "@loaders.gl/core";
 import { LASLoader } from "@loaders.gl/las";
 import { rampColor } from "../colors";
 
 export async function parseLasFile(file: File): Promise<Points> {
-  const data = await load(file, LASLoader);
+  const data = await parse(await file.arrayBuffer(), LASLoader,{worker:false});
   const positions = data.attributes?.POSITION?.value as Float32Array | undefined;
   if (!positions?.length) throw new Error("LAS file has no positions");
   const intensity = data.attributes?.INTENSITY?.value as Uint16Array | undefined;

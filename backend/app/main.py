@@ -38,7 +38,8 @@ from .sharing import assert_share_access as share_assert
 from .sharing import create_share as persist_share_record
 from .sharing import check_live, public_share, revoke_share, rotate_share, share_analytics
 from .arrow_io import compressed_arrow_response
-from .audit import ROLES, list_audit, record_audit
+from .auth import ROLES
+from .audit import list_audit, record_audit
 from .large_blocks import router as large_blocks_router
 from .auth import create_api_key, hash_secret, login_user, optional_principal, register_user, require_api_key, require_role
 from .config import get_settings
@@ -207,6 +208,8 @@ def metrics() -> Response:
 
 @app.post("/api/v1/auth/register")
 def auth_register(body: dict) -> dict:
+    if settings.mineview_production and (len(str(body.get("password") or "")) < 16 or "@" not in str(body.get("email") or "")):
+        raise HTTPException(422, "Email and at least 16 password characters required")
     role = body.get("role") or "engineer"
     return register_user(str(body.get("email") or ""), str(body.get("password") or ""), role)
 
@@ -245,6 +248,48 @@ def create_lead(body: dict, tasks: BackgroundTasks) -> dict:
 @app.get("/api/v1/leads")
 def demo_inbox(_: dict = Depends(require_role("admin"))) -> dict:
     return {"items": sorted(get_store().list("lead"), key=lambda row: row["createdAt"], reverse=True)}
+
+
+def account_view(user: dict) -> dict:
+    return {key: user.get(key) for key in ("id", "email", "role", "createdAt", "disabled")}
+
+
+@app.get("/api/v1/admin/users")
+def admin_users(actor: dict = Depends(require_role("admin"))) -> dict:
+    return {"self": actor["id"], "items": [account_view(u) for u in get_store().list("user")]}
+
+
+@app.patch("/api/v1/admin/users/{uid}")
+def manage_user(uid: str, body: dict, actor: dict = Depends(require_role("admin"))) -> dict:
+    store = get_store()
+    user = store.get("user", uid)
+    if not user:
+        raise HTTPException(404, "Unknown user")
+    if actor.get("kind") != "jwt" or uid == actor["id"] or user["role"] == "admin":
+        raise HTTPException(403, "Protected administrator")
+    role = body.get("role", user["role"])
+    disabled = body.get("disabled", bool(user.get("disabled")))
+    if role not in ("viewer", "engineer", "external") or not isinstance(disabled, bool):
+        raise HTTPException(422, "Invalid role or status")
+    user.update(role=role, disabled=disabled, sessionVersion=secrets.token_hex(16))
+    store.put("user", uid, user)
+    record_audit("user.update", actor["email"], {"id": uid, "role": role, "disabled": disabled})
+    return account_view(user)
+
+
+@app.patch("/api/v1/admin/leads/{uid}")
+def manage_lead(uid: str, body: dict, actor: dict = Depends(require_role("admin"))) -> dict:
+    store = get_store()
+    row = store.get("lead", uid)
+    if not row:
+        raise HTTPException(404, "Unknown request")
+    status = body.get("status")
+    if status not in ("new", "contacted", "scheduled", "closed"):
+        raise HTTPException(422, "Invalid status")
+    row.update(status=status, updatedAt=utcnow().isoformat())
+    store.put("lead", uid, row)
+    record_audit("lead.update", actor.get("email") or actor["id"], {"id": uid, "status": status})
+    return row
 
 
 @app.get("/api/v1/license", response_model=LicenseResponse)
@@ -328,9 +373,12 @@ async def upload_dataset(
     file: UploadFile = File(...),
     key: dict = Depends(require_api_key),
 ) -> dict:
-    data = await file.read(settings.max_upload_bytes+1)
+    project = get_project(project_id)
+    filename, data = await read_upload(file)
+    if project.get("usedBytes",0)+len(data)>project.get("quotaBytes",5*1024**3):
+        raise HTTPException(413, "Project storage quota exceeded")
     dataset_id = new_id()
-    object_key = f"datasets/{project_id}/{dataset_id}-{file.filename}"
+    object_key = f"datasets/{project_id}/{dataset_id}-{filename}"
     get_storage().put_bytes(object_key, data, file.content_type or "application/octet-stream")
     record = {
         "id": dataset_id,
