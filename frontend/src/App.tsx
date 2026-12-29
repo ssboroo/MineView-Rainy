@@ -862,7 +862,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           <ErrorBoundary key={`three-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
             <canvas ref={canvasRef} className="viewport-canvas" style={{ display: !(present && cover) && (viewMode === "local" || viewMode === "compare") ? "block" : "none" }} />
           </ErrorBoundary>
-          {present && cover && <img className="hero" alt={t(lang,"cover")} src="/copper.webp"/>}
+          {present && cover && <img className="hero" alt={t(lang,"cover")} src="/mineview-hero.webp"/>}
           {quad && <div className="quadrants">
             <div>{t(lang,"perspective")}</div><div>{t(lang,"xray")}</div>
             <div>{t(lang,"plan")}<i style={{transform:"rotate("+(azimuth-90)+"deg)"}}>A<span>A′</span></i></div>
@@ -1216,7 +1216,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
 
       <input ref={fileRef} className="hidden" type="file" multiple accept=".parquet,.glb,.gltf,.obj,.stl,.ply,.dxf,.csv,.dat,.tsv,.str,.dtm,.json,.geojson,.omf,.las,.laz" onChange={(e) => { if (e.target.files) void ingestFiles(e.target.files); e.target.value = ""; }} />
 
-      {(uploading || (active && waiting[active.id])) && <div role="status" className="fixed left-1/2 top-20 z-50 rounded bg-black/90 px-5 py-3 text-orange-400">◌ {t(lang,"loading")} · {uploading?t(lang,"upload"): "4D"}</div>}
+      {(uploading || (active && waiting[active.id])) && <div role="status" className="fixed left-1/2 top-20 z-50 rounded bg-black/90 px-5 py-3 text-amber-400">◌ {t(lang,"loading")} · {uploading?t(lang,"upload"): "4D"}</div>}
       {toast && <button className="fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--line)] bg-[var(--card)] px-3 py-1.5 text-xs shadow-lg" onClick={() => setToast("")}>{toast}</button>}
 
       {cmdOpen && (
