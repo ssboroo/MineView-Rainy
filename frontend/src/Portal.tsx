@@ -1,3 +1,4 @@
+import {Guide} from "./Guide"
 import {useEffect,useState} from "react"
 import {detectLang, LANGS, persistLang, t} from "./i18n"
 import {Mark,link} from "./Brand"
@@ -21,7 +22,7 @@ async function read(path:string,signal:AbortSignal){
 }
 export default function Portal({site}:{site:"docs"|"api"|"admin"}){
  const [lang,set]=useState(detectLang)
- const [admin,projects,layer,share]=labels[lang]
+ const [admin,projects]=labels[lang]
  const [error,fail]=useState("")
  const [groups,show]=useState<[string,Row[]][]>([])
  const [query,search]=useState("")
@@ -55,11 +56,7 @@ export default function Portal({site}:{site:"docs"|"api"|"admin"}){
  </header>
  <main className="mx-auto max-w-6xl px-5 py-10 space-y-6">
  <h1 className="text-4xl font-semibold">{title}</h1>
- {site==="docs"?<div className="grid gap-5 md:grid-cols-2">
- <article><h2>01 · {t(lang,"layers")}</h2>{layer}</article>
- <article><h2>02 · {t(lang,"share")}</h2>{share}</article>
- <img className="rounded-xl md:col-span-2" src="/copper.webp" alt={t(lang,"copper")}/>
- </div>:error?<p role="alert">{error} · {t(lang,"networkFailed")}</p>:!groups.length?t(lang,"loading"):<>
+ {site==="docs"?<Guide lang={lang}/>:error?<p role="alert">{error} · {t(lang,"networkFailed")}</p>:!groups.length?t(lang,"loading"):<>
  <input className="language w-full !max-w-full" type="search" aria-label={title} value={query} onChange={e=>search(e.target.value)} placeholder={title+" …"}/>
  {groups.map(([name,rows])=><article key={name}><h2>{name} · {rows.length}</h2>
  {rows.filter(row=>JSON.stringify(row).toLowerCase().includes(query.toLowerCase())).map((row,i)=>

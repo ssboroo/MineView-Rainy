@@ -1,0 +1,49 @@
+.ore,.tour a,.guide-sheet,.guide aside{border:1px solid var(--line);border-radius:16px;background:var(--panel);min-width:0}
+.ore,.guide,.tour>div,.lead-area{display:grid;gap:24px}
+.ore{grid-template-columns:1.18fr 1fr;gap:0;overflow:hidden}
+.ore-render{background:radial-gradient(ellipse at center,#18313a,#080f15 78%);display:flex;flex-direction:column;justify-content:space-between;min-width:0;padding:20px;color:white}
+.ore-meta,.ore-links,.ore-values,.ore-scale{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.ore-meta,.ore-scale,.tour small{font-size:12px;letter-spacing:.08em;font-weight:600}
+.ore-render .ore-meta{color:#74e4c7}
+.ore-render svg{width:100%;max-height:370px}
+.ore-scale i{flex:1;height:6px;border-radius:9px;background:linear-gradient(90deg,#20505d 20%,#318779 20% 40%,#8dc6ad 40% 60%,#e1b17c 60% 80%,#e77c3b 80%)}
+.ore-control,.guide-sheet,.tour a,.lead-area form{padding:clamp(20px,3vw,44px)}
+.ore h2,.tour h2,.guide-sheet>h2,.lead-area h2{font-size:clamp(24px,2.3vw,38px);font-weight:650;line-height:1.17;letter-spacing:-.03em}
+.tour h3{font-size:22px;font-weight:600;margin-top:28px}
+.tour p,.guide-sheet>p,.ore-control p,.lead-area p{line-height:1.7;color:var(--muted);margin:15px 0}
+.ore-control label{display:block;margin:26px 0 16px}
+.ore-control strong{float:right}
+.ore-control input{display:block;width:100%;height:32px;cursor:pointer}
+.ore-values{border-block:1px solid var(--line);padding:16px 0;color:var(--muted);font-size:13px}
+.ore-values b{display:block;color:var(--text);font-size:clamp(17px,1.5vw,24px);font-variant-numeric:tabular-nums}
+.ore-links{margin-top:22px;font-size:14px}
+.ore-links a,.tour small,.guide-sheet>a,.guide-sheet>.ore-meta,.ore-control strong,.lead-area a{color:#edaa72}
+[data-theme=light] :is(.ore-links a,.tour small,.guide-sheet>a,.guide-sheet>.ore-meta,.ore-control strong,.lead-area a){color:#914019}
+.ore-links button,.guide button{cursor:pointer}
+.ore-links button:hover,.ore-links a:hover{text-decoration:underline}
+.tour,.lead-area{margin-top:64px}
+.tour>div{grid-template-columns:repeat(3,1fr);margin-top:25px}
+.tour a:hover{border-color:#d99460}
+.lead-area{grid-template-columns:1fr 1fr;align-items:center}
+.lead-area form{border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.guide{grid-template-columns:235px minmax(0,1fr);align-items:start}
+.guide aside{padding:12px}
+.guide input[type=search],.guide button{width:100%;padding:12px;text-align:left;border-radius:8px;font-size:14px}
+.guide input[type=search]{background:var(--input);border:1px solid var(--line);margin-bottom:12px}
+.guide nav button[aria-current],.guide nav button:hover{background:#d9946025;box-shadow:inset 3px 0 #d99460}
+.guide-sheet>h2{margin-top:22px}
+.guide-sheet pre,.guide-sheet .trail{background:var(--bg);padding:18px;border-radius:10px;overflow:auto;font-size:14px}
+.guide .ore{grid-template-columns:1fr 1fr;margin-top:24px}
+.guide .ore-control{padding:20px}
+.guide .ore h2{font-size:20px}
+.guide .ore-links button{width:auto;padding:6px 0}
+.guide-sheet>.ore-links{padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:1020px){.guide .ore{grid-template-columns:1fr}.guide .ore svg{max-height:230px}}
+@media(max-width:760px){.guide,.tour>div,.lead-area,.ore{grid-template-columns:1fr}.guide nav{display:flex;overflow:auto}.guide nav button{width:auto;white-space:nowrap}.tour,.lead-area{margin-top:35px}.portal header{gap:12px}.portal header .brand{width:100%}.mv-intro nav{display:flex;position:absolute;top:75px;font-size:13px;z-index:1}.mv-title{padding-top:78px}.ore-render{padding:15px}}
+
+.ore-scale{display:block}
+.ore-scale i{display:block;background:linear-gradient(90deg,#20505d 19.23%,#318779 19.23% 38.46%,#8dc6ad 38.46% 57.69%,#e1b17c 57.69% 76.92%,#e77c3b 76.92%)}
+.ore-scale div{display:flex;justify-content:space-between;margin-top:6px;font-size:10px}
+.guide-sheet{scroll-margin-top:16px}
+@media(min-width:761px){.guide aside{position:sticky;top:18px}}
+@media(max-width:760px){.mv-intro nav{width:90%;overflow-x:auto;white-space:nowrap;padding-bottom:4px}.mv-title>div a{font-size:14px}.guide nav{padding-bottom:6px}}
