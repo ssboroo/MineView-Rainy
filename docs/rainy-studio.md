@@ -30,3 +30,13 @@ Use one organization per deployment with a new PostGIS database. Do not reuse a 
 4. Check /api/v1/ready, sign-in and sign-out, a non-admin account, import, and storage persistence after restarting. Exercise backup restoration on isolated infrastructure before accepting real customer data. Validate site coordinates, reporting accuracy and workload size on representative models before permitting commercial use.
 
 The production profile does not deploy infrastructure, start billing, or certify geological results.
+
+## Scheduled block models and Cesium
+
+Import a block table with X,Y,Z,DX,DY,DZ and an optional Stage, Phase, Period, MiningPeriod or MiningDate column. Use one consistent format per source. Supported values include nonnegative integers, 2026 Q3, 2026-07 or 2026-07-01. Each block is assigned to exactly one extraction period. Missing dates and mixed formats are rejected. Use density in t/m³ for tonnes.
+
+Choose the active file in Report. Its bottom 4D bar controls only this source. Period selects one phase, Cumulative includes that phase and earlier phases, Remaining selects strictly later phases. All clears the time filter. Grade and rock filters still apply. Playback steps through distinct periods at 0.5–4× and stops at the end. It does not interpolate progress or model rehandling. Shares persist the filters and CRS. Use CSV to retain the phase column.
+
+Select the matching EPSG in the header before entering CesiumJS 3D. UTM 48N, 19S, MGA94 zone 50, NAD83 zone 12 and WGS84 longitude/latitude are supported. For geographic input only X/Y are degrees. Dimensions are metres. Z is interpreted as ellipsoid height in metres. No geoid, epoch or survey grid correction is applied. Confirm alignment with site control points. Geographic mode displays the active filtered block centres, up to 50,000 uniformly sampled by input order. The counter shows drawn / selected. Quantities always use all selected rows. Recenter with ◎ after changing selection. X-Ray ignores depth occlusion. Satellite failure leaves bundled Natural Earth imagery. Terrain needs VITE_TERRAIN_URL at build time.
+
+Run CHROME_PATH=/path/to/chrome node scripts/verify-schedule.mjs with a built local app at port 8000. This uses a synthetic model, with external satellite tiles blocked.

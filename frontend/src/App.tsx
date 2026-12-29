@@ -1,3 +1,4 @@
+import {Schedule} from "./components/Schedule";
 import {Volume} from "./components/Volume";
 import {BlockReport} from "./components/BlockReport";
 import { filterBlocks, type BlockFilter, type BlockResult, type BlockSource } from "./viewer/importedBlocks";
@@ -400,7 +401,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  async function applyShare(instance: MineViewer, payload: { section?:{azimuth:number;dip:number;offset:number;sectionOn:boolean}; sourceId?:string; blockFilters?:Record<string,BlockFilter>; projectId: ProjectId; displayMode: DisplayMode; cutoff: number; gradeField: GradeField; annotations: Annotation[]; uploadedFiles?: Array<{ name: string; mime: string; data: string }>; layers?: Array<Pick<LayerState, "id" | "visible" | "opacity" | "colorBy" | "pointSize">>; clipping: ClippingState; camera: { position: [number, number, number]; target: [number, number, number] } },received:File[]=[]) {
+  async function applyShare(instance: MineViewer, payload: { epsg?:number; section?:{azimuth:number;dip:number;offset:number;sectionOn:boolean}; sourceId?:string; blockFilters?:Record<string,BlockFilter>; projectId: ProjectId; displayMode: DisplayMode; cutoff: number; gradeField: GradeField; annotations: Annotation[]; uploadedFiles?: Array<{ name: string; mime: string; data: string }>; layers?: Array<Pick<LayerState, "id" | "visible" | "opacity" | "colorBy" | "pointSize">>; clipping: ClippingState; camera: { position: [number, number, number]; target: [number, number, number] } },received:File[]=[]) {
+    if(payload.epsg && CRS.some(c=>c.epsg===payload.epsg))setEpsg(payload.epsg);
     setProjectId(payload.projectId);
     setDisplayMode(payload.displayMode);
     setCutoff(payload.cutoff);
@@ -525,7 +527,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         viewOnly: shareRole === "viewer" || shareRole === "view_only",
         payload: {
           projectId,
-          section:{azimuth,dip,offset,sectionOn},sourceId, blockFilters:filters,
+          epsg,section:{azimuth,dip,offset,sectionOn},sourceId, blockFilters:filters,
           camera: instance.getCameraState(),
           layers: instance.getLayers(),
           clipping,
@@ -792,7 +794,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                     {String(hole.id)} · {fmt(Number(hole.depth), 0)} {lengthLabel}
                   </button>
                 ))}
-                {leftTab === "time" && (
+                {leftTab==="time" && projectId==="custom" && <p className="p-3 text-xs">4D · {active?.periods.length?active.name:"CSV + Stage / Period / MiningDate"}</p>}
+                {leftTab === "time" && projectId!=="custom" && (
                   <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-2">
                     <div className="mb-2 flex items-center justify-between">
                       <Button size="sm" onClick={() => setPlaying((v) => !v)}>{playing ? t(lang, "pause") : t(lang, "play")}</Button>
@@ -823,7 +826,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           </div>}
           <Suspense fallback={<div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs">{t(lang, "loading")}</div>}>
             <ErrorBoundary key={`globe-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
-              {viewMode === "globe" && <CesiumView lang={lang} openSection={()=>enterStudio("quad")} epsgLon={crs.lon} epsgLat={crs.lat} siteLabel={t(lang, "mineSite")} />}
+              {viewMode === "globe" && <CesiumView custom={projectId==="custom"} epsg={epsg} source={active} result={imported} lang={lang} openSection={()=>enterStudio("quad")} epsgLon={crs.lon} epsgLat={crs.lat} siteLabel={t(lang, "mineSite")} />}
             </ErrorBoundary>
             <ErrorBoundary key={`vtk-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
               {viewMode === "scientific" && <VtkView gradeField={gradeField} />}
@@ -890,7 +893,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
               </div>
             </div>
           )}
-          {viewMode === "compare" && (
+          {viewMode === "compare" && projectId!=="custom" && (
             <div className="absolute left-3 top-12 z-10 flex gap-2 rounded-lg border border-[var(--line)] bg-[var(--dock)] p-2">
               <Select value={compareLeft} onValueChange={setCompareLeft} options={STAGES.map((s) => ({ value: s, label: s }))} />
               <Select value={compareRight} onValueChange={setCompareRight} options={STAGES.map((s) => ({ value: s, label: s }))} />
@@ -974,7 +977,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                 )}
                 {(rightTab==="grade" || rightTab==="report") && projectId!=="openpit" && (
                   active && imported ? <BlockReport lang={lang} active={active} sources={sources} result={imported}
-                    change={filter=>filterSource(active,filter)} selectSource={setSourceId} readOnly={readOnly} canExport={canExport}/>
+                    change={filter=>filterSource(active,{...imported.summary.filter,...filter})} selectSource={setSourceId} readOnly={readOnly} canExport={canExport}/>
                   : <p className="text-xs">{t(lang,"blockModel")} · {t(lang,"noSelection")}</p>
                 )}
                 {rightTab === "grade" && projectId==="openpit" && (
@@ -1139,7 +1142,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </aside>
       </div>
 
-      {(quad || present) && resources && <div className="timebar">
+      {active && imported && active.periods.length>0 && <Schedule key={active.id} source={active} result={imported} change={filter=>filterSource(active,filter)} lang={lang}/>}
+      {(quad || present) && projectId!=="custom" && resources && <div className="timebar">
         <b>4D · {t(lang,"timeline")}</b>
         <button aria-label={playing?t(lang,"pause"):t(lang,"play")} onClick={()=>{setCover(false);setPlaying(!playing)}}>{playing?<Pause/>:<Play/>}</button>
         <div><div className="flex justify-between">{STAGES.map((v,i)=><span key={v} className={stageIdx===i?"current":""}>{v}</span>)}</div>
