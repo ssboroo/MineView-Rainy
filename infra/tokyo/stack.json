@@ -1,0 +1,221 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "MineView single-host deployment in selected AWS region",
+  "Parameters": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC::Id"
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet::Id"
+    },
+    "Image": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    },
+    "Release": {
+      "Type": "String",
+      "AllowedPattern": "[a-f0-9]{40}",
+      "Default": "e6d8d52bb538a6be3eab87bc095eeca40dd21bd7"
+    }
+  },
+  "Resources": {
+    "Models": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "CorsConfiguration": {
+          "CorsRules": [
+            {
+              "AllowedHeaders": [
+                "Content-Type",
+                "x-amz-*"
+              ],
+              "AllowedMethods": [
+                "GET",
+                "HEAD",
+                "PUT"
+              ],
+              "AllowedOrigins": [
+                "https://app.mineview.rainy.studio"
+              ],
+              "ExposedHeaders": [
+                "ETag"
+              ]
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "MineViewFiles",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:s3:::${Models}/*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket",
+                    "s3:GetBucketLocation"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:s3:::${Models}"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Profile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "Role"
+          }
+        ]
+      }
+    },
+    "Edge": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "MineView TLS and ACME",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "Server": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "InstanceType": "t3.small",
+        "ImageId": {
+          "Ref": "Image"
+        },
+        "IamInstanceProfile": {
+          "Ref": "Profile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 2
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "SubnetId": {
+              "Ref": "Subnet"
+            },
+            "GroupSet": [
+              {
+                "Ref": "Edge"
+              }
+            ]
+          }
+        ],
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeType": "gp3",
+              "VolumeSize": 30,
+              "Encrypted": true,
+              "DeleteOnTermination": false
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "MineView"
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": "#!/bin/bash\nset -euo pipefail\ndnf install -y docker openssl\nsystemctl enable --now docker\nmkdir -p /usr/local/lib/docker/cli-plugins /opt/mineview\ncd /usr/local/lib/docker/cli-plugins\nurl=https://github.com/docker/compose/releases/download/v2.39.4/docker-compose-linux-x86_64\ncurl -fsSLO \"$url\"\ncurl -fsSLO \"$url.sha256\"\nsha256sum -c docker-compose-linux-x86_64.sha256\nmv docker-compose-linux-x86_64 docker-compose\nchmod +x docker-compose\ncd /opt/mineview\numask 077\nfor key in DB_PASSWORD JWT SIGNING LICENSE_SECRET; do echo \"$key=$(openssl rand -hex 40)\"; done > runtime.env\necho BUCKET=${Models} >> runtime.env\necho DEPLOY_REGION=${AWS::Region} >> runtime.env\ncurl -fsSL https://raw.githubusercontent.com/ssboroo/MineView-Rainy/${Release}/infra/tokyo/release.sh -o release.sh\nbash release.sh ${Release}\n"
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Address": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Server",
+          "PublicIp"
+        ]
+      }
+    },
+    "Instance": {
+      "Value": {
+        "Ref": "Server"
+      }
+    },
+    "Bucket": {
+      "Value": {
+        "Ref": "Models"
+      }
+    }
+  }
+}
