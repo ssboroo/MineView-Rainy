@@ -121,3 +121,15 @@ body{accent-color:#d99460}
  .mv-studio .summary p,.mv-studio .summary strong{font-size:13px}
  .mv-studio [data-testid=schedule]{max-height:24dvh;overflow:auto;padding:8px}
 }
+.mv-studio .mapPanel{top:12px;left:12px;width:min(310px,calc(100% - 24px));max-height:calc(100% - 60px);overflow:auto;gap:9px;padding:12px;font-size:12px;line-height:1.5;box-shadow:0 8px 28px #0003;z-index:3}
+.mapPanel .geo-row{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.mapPanel label{overflow-wrap:anywhere;min-width:0;flex:1}
+.mapPanel button{padding:6px 9px;background:var(--hover);color:var(--text);border:1px solid var(--line)}
+.mapPanel button:hover{border-color:#24b79a}
+.mapPanel button[data-testid=geo-count]{color:#22bd99;font-variant-numeric:tabular-nums}
+.mapPanel button:disabled{color:#dc9159}
+.mapPanel select,.mapPanel input[type=number]{background:var(--card);border:1px solid var(--line);padding:5px;border-radius:5px;max-width:100%}
+.mapPanel input[type=number]{width:76px;margin:0 0 0 8px}
+.mapPanel input[type=checkbox]{accent-color:#20b08f;margin-right:5px}
+.mapPanel output{font-variant-numeric:tabular-nums;border-top:1px solid var(--line);padding-top:6px}
+@media(max-width:600px){.mv-studio .mapPanel{max-height:42%;top:6px;left:6px;padding:9px;gap:5px}}

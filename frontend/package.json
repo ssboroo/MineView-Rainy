@@ -5,6 +5,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node ../scripts/copy-cesium.mjs",
+    "pretest": "node ../scripts/copy-cesium.mjs",
+    "prebuild": "node ../scripts/copy-cesium.mjs",
     "dev": "vite",
     "build": "tsc -p tsconfig.app.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",

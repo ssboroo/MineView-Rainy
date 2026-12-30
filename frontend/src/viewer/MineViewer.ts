@@ -583,6 +583,10 @@ export class MineViewer {
     return this.bounds;
   }
 
+  mapObjects(id:string): readonly Object3D[] {
+    return this.layers.find(l=>l.id===id)?.objects ?? [];
+  }
+
   getLayers(): LayerState[] {
     return this.layers.map(({ objects: _o, ...rest }) => rest);
   }

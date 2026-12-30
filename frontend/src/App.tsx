@@ -825,7 +825,10 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           </div>}
           <Suspense fallback={<div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-1 text-xs">{t(lang, "loading")}</div>}>
             <ErrorBoundary key={`globe-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
-              {viewMode === "globe" && <CesiumView custom={projectId==="custom"} epsg={epsg} source={active} result={imported} lang={lang} openSection={()=>enterStudio("quad")} epsgLon={crs.lon} epsgLat={crs.lat} siteLabel={t(lang, "mineSite")} />}
+              {viewMode === "globe" && <CesiumView layers={layers} viewer={viewer()} sources={sources} select={setSourceId}
+                upload={readOnly?undefined:()=>setImportOpen(true)}
+                cutoff={readOnly||!active||!imported?undefined:n=>filterSource(active,{...imported.summary.filter,cutoff:n})}
+                epsg={epsg} source={active} result={imported} lang={lang} openSection={()=>enterStudio("quad")} epsgLon={crs.lon} epsgLat={crs.lat} />}
             </ErrorBoundary>
             <ErrorBoundary key={`vtk-${viewEpoch}`} title={t(lang, "viewFailed")} retryLabel={t(lang, "recoverView")} onReset={() => setViewEpoch((n) => n + 1)}>
               {viewMode === "scientific" && <VtkView gradeField={gradeField} />}
@@ -836,7 +839,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           </Suspense>
           {shareId && <div className="absolute left-3 top-3 z-10 rounded-full border border-emerald-400/40 bg-emerald-950/80 px-2 py-1 text-[11px] text-emerald-200">{t(lang, "viewerMode")}</div>}
           {watermark && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center text-4xl font-semibold text-white/15">{watermark}</div>}
-          {importReport && <div className="pointer-events-none absolute bottom-10 left-3 z-10 max-w-[65%] truncate rounded border border-[var(--line)] bg-[var(--card)] px-2 py-1 text-[11px]">{t(lang, "importReport")}: {String(importReport.format)} · {t(lang,"layers")+" "+String(importReport.count)}</div>}
+          {!globe && importReport && <div className="pointer-events-none absolute bottom-10 left-3 z-10 max-w-[65%] truncate rounded border border-[var(--line)] bg-[var(--card)] px-2 py-1 text-[11px]">{t(lang, "importReport")}: {String(importReport.format)} · {t(lang,"layers")+" "+String(importReport.count)}</div>}
           <div className="compass absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
             <Compass className="h-5 w-5 text-rose-400" />
           </div>
