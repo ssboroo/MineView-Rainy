@@ -1,3 +1,4 @@
+import {ProjectLibrary} from "./components/ProjectLibrary";
 import { Mark } from "./Brand";
 import {displaySelection,fetchSelection} from "./viewer/largeBlocks";
 import {SavedModels} from "./components/SavedModels";
@@ -98,7 +99,11 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
 
   const [lang, setLang] = useState<Lang>(() => detectLang());
   const [units, setUnits] = useState<UnitSystem>(() => (localStorage.getItem("mineview.units") as UnitSystem) || "metric");
-  const [epsg, setEpsg] = useState(32648);
+  const query=new URLSearchParams(location.search)
+  const projectParam=shareId?"":query.get("project")||""
+  const [libraryId,selectProject]=useState(projectParam)
+  const [transferring,transfer]=useState(false)
+  const [epsg, setEpsg] = useState(()=>CRS.find(c=>c.epsg===Number(query.get("epsg")))?.epsg??32648);
   const [viewMode, setViewMode] = useState<ViewMode>("local");
   const [projectId, setProjectId] = useState<ProjectId>("custom");
   const [layers, setLayers] = useState<LayerState[]>([]);
@@ -130,7 +135,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const [author, setAuthor] = useState("Engineer");
   const [dragOver, setDragOver] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(Boolean(projectParam));
   const [apiOpen, setApiOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -417,7 +422,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       if (ev.key === "Escape") {
         setPlaying(false);setStudio("model");
         setCmdOpen(false);
-        setImportOpen(false);
+        if(!transferring)setImportOpen(false);
         setShareOpen(false);
         setApiOpen(false);
         setAiOpen(false);
@@ -428,7 +433,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [transferring]);
 
   async function applyShare(instance: MineViewer, payload: { epsg?:number; section?:{azimuth:number;dip:number;offset:number;sectionOn:boolean}; sourceId?:string; blockFilters?:Record<string,BlockFilter>; projectId: ProjectId; displayMode: DisplayMode; cutoff: number; gradeField: GradeField; annotations: Annotation[]; uploadedFiles?: Array<{ name: string; mime: string; data: string }>; layers?: Array<Pick<LayerState, "id" | "visible" | "opacity" | "colorBy" | "pointSize">>; clipping: ClippingState; camera: { position: [number, number, number]; target: [number, number, number] } },received:File[]=[]) {
     if(payload.epsg && CRS.some(c=>c.epsg===payload.epsg))setEpsg(payload.epsg);
@@ -486,9 +491,9 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
     if (res.ok) setServerReport(await res.json());
   }
 
-  async function ingestFiles(files: FileList | File[],savedId?:string) {
+  async function ingestFiles(files: FileList | File[],savedId?:string,restoring=false) {
     const instance = viewer();
-    if (!instance || readOnly || uploading || !ready) return;
+    if (!instance || readOnly || uploading || !ready || (transferring&&!restoring)) return;
     setUploading(true);setError("");
     try {
       const list = Array.from(files);
@@ -503,13 +508,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       setLayers(instance.getLayers());
       setStatus(list.map((f) => f.name).join(", "));
       setHoles([]);setGis(null);
-      if(instance.importedSources().length || instance.getLayers().some(l=>l.kind==="drillholes")) {
-        return;
-      }
-      const form = new FormData();
-      form.append("file", list[0]);
-      const report = await fetch("/api/v1/import/validate", { method: "POST", body: form }).then((r) => r.json()).catch(() => null);
-      if (report && !report.detail) setImportReport(report);
+      setImportReport({format:list.map(f=>f.name).join(", "),count:instance.getLayers().length})
     } catch (err) {
       setError(t(lang,"uploadFailed")+" · "+(err instanceof Error?err.message:""));
       setToast(err instanceof Error ? err.message : t(lang, "uploadFailed"));
@@ -517,7 +516,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   }
 
   async function createShare() {
-    if(!layers.length)return;
+    if(!layers.length||shareId)return;
     if(sources.some(s=>s.remoteId)){setShareOpen(false);setToast(t(lang,"localOnly"));return}
     const instance = viewer();
     if (!instance) return;
@@ -703,7 +702,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </div>
         {!readOnly && <Button onClick={() => setImportOpen(true)}><Upload className="h-3.5 w-3.5" />{t(lang, "upload")}</Button>}
         <Button onClick={() => setApiOpen(true)}>API</Button>
-        <Button variant="primary" disabled={!layers.length||sources.some(s=>!!s.remoteId)} title={sources.some(s=>s.remoteId)?t(lang,"localOnly"):undefined} onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
+        <Button variant="primary" disabled={!!shareId||!layers.length||sources.some(s=>!!s.remoteId)} title={sources.some(s=>s.remoteId)?t(lang,"localOnly"):undefined} onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
         <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
         </>}
         </nav>
@@ -827,7 +826,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           </Suspense>
           {shareId && <div className="absolute left-3 top-3 z-10 rounded-full border border-emerald-400/40 bg-emerald-950/80 px-2 py-1 text-[11px] text-emerald-200">{t(lang, "viewerMode")}</div>}
           {watermark && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center text-4xl font-semibold text-white/15">{watermark}</div>}
-          {importReport && <div className="absolute bottom-10 left-3 z-10 rounded border border-[var(--line)] bg-[var(--card)] px-2 py-1 text-[11px]">{t(lang, "importReport")}: {String(importReport.format)} · {String(importReport.rowCount ?? 0)}</div>}
+          {importReport && <div className="pointer-events-none absolute bottom-10 left-3 z-10 max-w-[65%] truncate rounded border border-[var(--line)] bg-[var(--card)] px-2 py-1 text-[11px]">{t(lang, "importReport")}: {String(importReport.format)} · {t(lang,"layers")+" "+String(importReport.count)}</div>}
           <div className="compass absolute right-3 top-3 z-10 grid h-12 w-12 place-items-center rounded-full border border-[var(--line)] bg-[var(--dock)]">
             <Compass className="h-5 w-5 text-rose-400" />
           </div>
@@ -971,8 +970,8 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
                   </div>
                 )}
                 {(rightTab==="grade" || rightTab==="report") && projectId!=="openpit" && (
-                  active && imported ? <BlockReport lang={lang} active={active} sources={sources} result={imported}
-                    windowAtTarget={viewMode==="local"?()=>{
+                  active && imported ? <BlockReport busy={waiting[active.id]} lang={lang} active={active} sources={sources} result={imported}
+                    windowAtTarget={!readOnly&&viewMode==="local"?()=>{
                       const camera=viewer()?.getCameraState();
                       if(!camera)return;
                       const [x,y]=camera.target;
@@ -1144,7 +1143,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
         </aside>
       </div>
 
-      {active && imported && active.periods.length>0 && <Schedule key={active.id} source={active} busy={waiting[active.id]} result={imported} change={filter=>filterSource(active,filter)} lang={lang}/>}
+      {!readOnly && active && imported && active.periods.length>0 && <Schedule key={active.id} source={active} busy={waiting[active.id]} result={imported} change={filter=>filterSource(active,filter)} lang={lang}/>}
       {(quad || present) && projectId!=="custom" && resources && <div className="timebar">
         <b>4D · {t(lang,"timeline")}</b>
         <button aria-label={playing?t(lang,"pause"):t(lang,"play")} onClick={()=>{setCover(false);setPlaying(!playing)}}>{playing?<Pause/>:<Play/>}</button>
@@ -1185,14 +1184,17 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       )}
 
       {(shareOpen || importOpen || apiOpen || helpOpen || aiOpen || pendingPin || needPasscode) && (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-black/45 p-4 backdrop-blur-sm" onClick={() => { setShareOpen(false); setImportOpen(false); setApiOpen(false); setHelpOpen(false); setAiOpen(false); setPendingPin(null); }}>
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/45 p-4 backdrop-blur-sm" onClick={() => { setShareOpen(false); if(!transferring)setImportOpen(false); setApiOpen(false); setHelpOpen(false); setAiOpen(false); setPendingPin(null); }}>
           <div className="max-h-[80vh] w-[min(720px,100%)] overflow-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 text-[var(--text)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => {setNeedPasscode(false);setUnlock({code:passcode})}}>{t(lang, "save")}</Button></>)}
             {pendingPin && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || t(lang, "annotations"), comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
-            {importOpen && (<><h2>{t(lang,"upload")} · EPSG:{epsg}</h2>
+            {importOpen && (<><div className="flex flex-wrap items-center justify-between gap-2"><h2>{t(lang,"upload")}</h2>
+              <select aria-label="EPSG" className="max-w-full rounded bg-[var(--card)] p-2 text-xs" disabled={layers.length>0||uploading||transferring} value={epsg} onChange={e=>setEpsg(+e.target.value)}>{CRS.map(c=><option key={c.epsg} value={c.epsg}>{c.label}</option>)}</select>
+              <Button variant="primary" disabled={!ready||uploading||transferring} onClick={()=>fileRef.current?.click()}>{t(lang,"upload")} ↑</Button></div>
               <p className="my-3 text-xs">CSV / TSV / DAT · X, Y, Z · DX, DY, DZ · Cu (%), Au (g/t), ρ (t/m³)<br/>GeoJSON (WGS84) · DXF · STR · DTM · OBJ · STL · PLY · GLB · glTF · JSON · OMF · LAS · LAZ · Parquet</p>
-              {error&&<p role="alert" className="my-2 text-rose-400">{error}</p>}<SavedModels busy={uploading} lang={lang} active={sources.map(s=>s.remoteId)}
-              open={m=>void ingestFiles([new File([],m.name)],m.id)}/><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => fileRef.current?.click()}>{t(lang, "upload")}</Button><Button onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
+              {error&&<p role="alert" className="my-2 text-rose-400">{error}</p>}{!shareId&&<ProjectLibrary lang={lang} epsg={epsg} files={uploadedRef.current.filter(f=>f.size>0)} initial={libraryId} select={selectProject} busy={!ready||uploading||transferring} locked={transfer} open={files=>ingestFiles(files,undefined,true)}/>}
+              <SavedModels busy={uploading||transferring} lang={lang} active={sources.map(s=>s.remoteId)}
+              open={m=>void ingestFiles([new File([],m.name)],m.id)}/><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button disabled={transferring} onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><input className="mb-2 w-full rounded border bg-transparent p-2" type="email" placeholder="recipient@example.com" aria-label="Recipient email" value={recipient} onChange={e=>setRecipient(e.target.value)}/><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "view_only", label: t(lang, "roleViewOnly") }, { value: "measure_and_slice", label: t(lang, "roleMeasure") }, { value: "comment", label: t(lang, "roleComment") }, { value: "download_report", label: t(lang, "roleDownload") }, { value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={watermark} onChange={(e) => setWatermark(e.target.value)} placeholder={t(lang, "watermark")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder={t(lang, "maxViews")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {apiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-[var(--muted)]">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><div className="mb-2 font-medium">{t(lang, "licenseTitle")}</div>{license && <div className="space-y-1 text-[var(--muted)]"><div>{t(lang, "licenseTier")}: {license.tier}</div><div>{t(lang, "licenseOrg")}: {license.org}</div><div>{t(lang, "licenseSeats")}: {license.seats}</div><div>{t(lang, "licenseExpires")}: {license.expires_at}</div><div>{t(lang, "licenseFeatures")}: {license.features.join(", ")}</div></div>}<input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={licenseKey} onChange={(e) => setLicenseKey(e.target.value)} placeholder={t(lang, "licenseKey")} /><Button className="mt-2" variant="primary" onClick={async () => { const res = await fetch("/api/v1/license/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: licenseKey }) }); if (!res.ok) { setToast(t(lang, "licenseInvalid")); return; } setLicense(await res.json()); setToast(t(lang, "licenseActive")); }}>{t(lang, "licenseActivate")}</Button></div><Button className="mt-3" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
             {aiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "ai")} · DEMO</h2><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}{aiResult && Array.isArray(aiResult.table) && (<table className="mt-2 w-full text-[11px]"><tbody>{(aiResult.table as Array<Record<string, unknown>>).slice(0, 6).map((row, i) => <tr key={i}>{Object.values(row).slice(0, 4).map((cell, j) => <td key={j} className="border-t border-[var(--line)] px-1 py-0.5">{String(cell)}</td>)}</tr>)}</tbody></table>)}{aiResult?.sql ? <button className="mt-2 rounded border border-[var(--line)] px-2 py-1 text-[11px]" onClick={() => setSqlOpen((v) => !v)}>{t(lang, "sqlBadge")}</button> : null}{sqlOpen && aiResult?.sql ? <pre className="mt-2 overflow-auto rounded bg-[var(--card)] p-2 text-[11px]">{String(aiResult.sql)}</pre> : null}<div className="mt-2 flex flex-wrap gap-1">{((aiResult?.actions as Array<{ type: string }>) ?? []).map((action, i) => <button key={i} className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[11px]" onClick={() => applyAiAction(action as never, { setCutoff: (value) => { setCutoff(value); viewer()?.setCutoff(value); }, highlightHole: (id) => viewer()?.highlightHole(id), flyToHole: (id) => { const hole = holes.find((item) => String(item.id) === id); const collar = hole?.collar as { x: number; y: number; z: number } | undefined; if (collar) viewer()?.flyToPoint(collar.x, collar.y, collar.z); }, focusBench: (bench) => viewer()?.focusBench(bench), setLayerVisible: (id, visible) => viewer()?.setLayerVisible(id, visible) })}>{t(lang, "actionChip")}: {action.type}</button>)}</div><Button className="mt-3" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}

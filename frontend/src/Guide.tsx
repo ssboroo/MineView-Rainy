@@ -1,9 +1,21 @@
+import {libraryCopy} from "./components/ProjectLibrary"
 import {useState,useRef} from "react"
 import type {Lang} from "./types"
 import {t} from "./i18n"
 import {link} from "./Brand"
 import "./guide.css"
 import {Contact,Shot,words,Plate,blocks} from "./Workspace"
+
+const projectGuide={
+ mn:"Импорт цэсээр эх файлаа нээгээд давхарга, координат, хэмжээгээ шалгана. Дахин Импорт руу орж админы үүсгэсэн төслийг сонгоно. Файлын нэрийн хажуу дахь «Төсөлд хадгалах» товчоор эх файлаа илгээнэ. Дараа нь жагсаалтаас нэг буюу хэд хэдэн файлыг тэмдэглээд «Сонгосныг нээх» товчийг дарна. Өрмийн ам, чиглэл, сорьцын хүснэгтүүдийг хамтад нь сонгоорой.",
+ en:"Import a file and verify its coordinates and layers. Reopen Import, choose the project and select Save to project beside each original. To restore, check the files and choose Open selection. Select collar, survey and assay tables together.",
+ zh:"导入后检查坐标和图层。重新打开导入，选择项目，在每个原文件旁点击保存到项目。勾选文件后打开所选文件。请同时选择孔口、测斜和化验表。",
+ ru:"Проверьте координаты и слои после импорта. Снова откройте импорт, выберите проект и сохраните нужные оригиналы. Отметьте файлы для открытия. Устья, инклинометрию и пробы открывайте вместе.",
+ fr:"Vérifiez les couches et les coordonnées. Rouvrez l’import, sélectionnez le projet et enregistrez chaque original. Cochez les fichiers à rouvrir. Sélectionnez ensemble les tables de collets, de déviation et d’analyses.",
+ de:"Nach dem Import Koordinaten und Ebenen prüfen. Import erneut öffnen, Projekt wählen und Originale einzeln speichern. Zum Öffnen Dateien markieren. Bohransatz, Verlauf und Analysen gemeinsam auswählen.",
+ es:"Comprueba capas y coordenadas. Abre Importar de nuevo, elige el proyecto y guarda cada original. Marca los archivos para abrirlos. Selecciona juntos los datos de bocas, trayectorias y ensayos.",
+ pt:"Verifique as camadas e coordenadas. Abra Importar novamente, escolha o projeto e salve cada original. Marque os arquivos para abri-los. Selecione juntas as tabelas de bocas, desvios e análises."
+}
 
 const copy={
   "mn": [
@@ -250,6 +262,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
   ["measure",t(lang,"tabMeasure"),d[3],"measure"],
   ["grade",t(lang,"tabGrade"),c[11],"grade"],
   ["report",t(lang,"tabReport"),c[12],"report"],
+  ["projects",libraryCopy[lang].split("|")[0],projectGuide[lang],""],
   ["large",w[8],d[4],""],
   ["export",w[9],d[5],"report"],
   ["share",t(lang,"share"),c[13],"share"],
@@ -282,7 +295,8 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
  {id==="share"&&<p className="trail">{d[6]}</p>}
  {id==="support"&&<><p>{d[7]}</p><Contact lang={lang}/></>}
  {id==="keys"&&<dl className="keys">{([["R","reset"],["M","measurement"],["C","clipping"],["A","annotations"],["Ctrl / ⌘ + K","searchPalette"],["?","help"],["Esc","close"]] as const).map(([key,label])=><div key={key}><dt><kbd>{key}</kbd></dt><dd>{t(lang,label)}</dd></div>)}</dl>}
- {id==="report"&&<p className="trail">Cu ≥ 0.50%　·　94 / 288　·　47 000 m³ × 2.6 t/m³ = 122 200 t</p>}
+ {id==="report"&&<><p className="trail">{c[2]} · Cu ≥ 0.50%　·　94 / 288　·　47 000 m³ × 2.6 t/m³ = 122 200 t</p><pre>Cu, Fe (t) = t × % ÷ 100{"\n"}Au (kg) = t × (g/t) ÷ 1 000</pre></>}
+ {id==="projects"&&<><p className="trail">{libraryCopy[lang].split("|")[7]}</p><pre>EPSG · ≤64 MiB{"\n"}viewer → {libraryCopy[lang].split("|")[2]}{"\n"}engineer / admin → {libraryCopy[lang].split("|")[3]}</pre><a href={link("admin",lang)+"#projects"}>{libraryCopy[lang].split("|")[9]} ↗</a></>}
  {id==="large"&&<pre>Parquet · CSV · DAT · TSV{"\n"}X Y Z · DX DY DZ · Density · Cu · Lithology · Stage{"\n"}Stage → 2026 Q1 / 2026-01 / 2026-01-01</pre>}
  {current.shot&&<><Shot name={current.shot} title={current.name} lang={lang}/></>}
 

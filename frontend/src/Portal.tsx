@@ -59,7 +59,7 @@ const descriptions:Record<string,string>={
 }
 const helpMn=[
  "Хүсэлтийг дэлгэж байгууллага, зурвасыг уншина. Имэйл дээр дарж хариу бичнэ. published нь мэдэгдлийг илгээх үйлчилгээнд хүлээлгэн өгсөн гэсэн үг. failed, rate_limited үед хүсэлтээ эндээс шалгана.",
- "Шинэ төсөлд эх файлын EPSG кодыг сонгоно. Байгаа төслийг дэлгэж нэр, тайлбар, хадгалах хязгаарыг засна. Хадгалсан файлын жагсаалт нь 3D цонхонд түр нээсэн файлаас тусдаа.",
+ "Шинэ төсөлд эх файлын EPSG кодыг сонгоно. Байгаа төслийг дэлгэж нэр, тайлбар, хадгалах хязгаарыг засна. Программ нээх холбоосоор тухайн төслийн файл болон EPSG кодыг нээнэ. Импорт цэсээс серверт хадгалах эх файлаа сонгоно.",
  "Сүүлийн 100 үйлдлээс нэр, гүйцэтгэгч эсвэл дугаараар хайна. Мөрийг дэлгэж өөрчлөлтийн дэлгэрэнгүйг харна.",
  "Хүлээн авагчид external, зөвхөн үзэхэд viewer, загвартай ажиллахад engineer эрх сонгоно. admin нь төслийг устгах, хэрэглэгч нэмэх эрхтэй. Нууц үг 16-аас доошгүй тэмдэгт байна.",
  "health нь серверийн холболт, ready нь хүсэлт хүлээн авах төлөв, license нь байгууллагын ашиглах эрхийг харуулна. Алдаа гарвал шинэчилж шалгаад кодыг тусламжид илгээнэ."
@@ -78,7 +78,7 @@ function ProjectFiles({id,lang}:{id:string,lang:Lang}){
 
 function ConsoleView({lang,api}:{lang:Lang,api:boolean}){
  const m=messages[lang].split("|"),mn=lang==="mn"
- const [data,set]=useState<Row>({}),[rev,refresh]=useState(0),[tab,choose]=useState(0),[q,search]=useState(""),[method,filter]=useState("")
+ const [data,set]=useState<Row>({}),[rev,refresh]=useState(0),[tab,choose]=useState(!api&&location.hash==="#projects"?1:0),[q,search]=useState(""),[method,filter]=useState("")
  const [error,fail]=useState(""),[notice,tell]=useState(""),[busy,lock]=useState(false)
  const msg=(n:string)=>n+" · "+({401:m[18],403:m[19],409:m[20],429:m[21]}[n]||t(lang,"networkFailed"))
  useEffect(()=>{
@@ -148,7 +148,7 @@ function ConsoleView({lang,api}:{lang:Lang,api:boolean}){
  return <section className="mv-admin">
  <nav>{tabs.map((s,i)=><button key={s} disabled={busy} aria-pressed={tab===i} onClick={()=>{choose(i);search("");tell("")}}>{s} <b>{api?i?ops.length:"":sources[i]?.items?.length}</b></button>)}
  <button disabled={busy} onClick={()=>{set({});refresh(x=>x+1)}}>↻ {m[3]}</button></nav>
- {!api&&data.health&&<><div className="mv-stats">{[[m[0],data.leads?.items?.length,0],[labels[lang][1],data.projects?.items?.length,1],["PostGIS",data.health.database,4],["3D · "+(data.health.storageProvider||"—"),data.ready?.ok?"✓ "+m[2]:"⚠ "+m[2],4]].map(([k,v,i])=><button key={k} onClick={()=>{choose(i);search("");tell("")}}><span>{k}</span><strong>{v??"—"}</strong></button>)}</div>{mn&&<div className="mv-help">{helpMn[tab]}</div>}</>}
+ {!api&&data.health&&<><div className="mv-stats">{[[m[0],data.leads?.items?.length,0],[labels[lang][1],data.projects?.items?.length,1],["Database",data.health.database,4],["3D · "+(data.health.storageProvider||"—"),data.ready?.ok?"✓ "+m[2]:"⚠ "+m[2],4]].map(([k,v,i])=><button key={k} onClick={()=>{choose(i);search("");tell("")}}><span>{k}</span><strong>{v??"—"}</strong></button>)}</div>{mn&&<div className="mv-help">{helpMn[tab]}</div>}</>}
  {notice&&<p role="status">{notice}</p>}
  {error?<p role="alert">{msg(error)}</p>:!Object.keys(data).length?t(lang,"loading"):<>
  {((api&&tab===1)||(!api&&tab<=3))&&<div className="flex flex-wrap gap-3"><input className="flex-1 min-w-0" aria-label={m[4]} type="search" value={q} placeholder={m[4]+" …"} onChange={e=>search(e.target.value)}/>{api&&<select aria-label="HTTP" value={method} onChange={e=>filter(e.target.value)}><option value="">HTTP</option>{[...new Set(ops.map(x=>x.verb))].map(x=><option key={x}>{x}</option>)}</select>}{api&&<select aria-label={m[9]} value={scope} onChange={e=>selectScope(e.target.value)}><option value="">{m[9]}</option>{["PUBLIC","external +","viewer +","engineer +","admin"].map(x=><option key={x}>{x}</option>)}</select>}</div>}
@@ -161,6 +161,8 @@ function ConsoleView({lang,api}:{lang:Lang,api:boolean}){
  <h2>03　{t(lang,"upload")}</h2>
  {mn&&<p>Жижиг файлыг эхлээд шалгана. Зөвшөөрөгдсөн файлын нэрийг зааж, хариуны мөрийн тоо болон анхааруулгыг эх файлтай тулгана. Том блок загварыг тусад нь хоёртын өгөгдлөөр илгээнэ.</p>}
  <pre>{'curl -fsS -H "Authorization: Bearer $MV_TOKEN" -F "file=@blocks.csv" "$BASE/import/validate"\n\ncurl -fsS -H "Authorization: Bearer $MV_TOKEN" --data-binary @blocks.parquet "$BASE/large-blocks?fmt=parquet&name=blocks.parquet"'}</pre>
+ {mn&&<p>Эх файлыг төсөлд хадгалахдаа доорх project_id утгыг бодит төслийн дугаараар солино. Файл бүр 64 MiB-аас хэтрэхгүй байна. Хариунаас id, size талбарыг шалгаж, дахин илгээхээс өмнө жагсаалтаас хайна.</p>}
+ <pre>{'curl -fsS -H "Authorization: Bearer $MV_TOKEN" -F "file=@model.csv" "$BASE/projects/{project_id}/datasets"\ncurl -fsS -H "Authorization: Bearer $MV_TOKEN" "$BASE/projects/{project_id}/datasets"'}</pre>
  <h2>04　{m[9]}</h2><p>external → viewer → engineer → admin</p>
  {mn&&<p>PUBLIC тэмдэгтэй хүсэлтэд нэвтрэх шаардлагагүй. + нь дараагийн түвшний эрх мөн зөвшөөрөгдөнө гэсэн утгатай. Хувийн файл, холбоосын эзэмшигч болон хүлээн авагчийн хязгаарлалт хэвээр үйлчилнэ.</p>}
  <a href="/api/v1/openapi.json" target="_blank" rel="noopener">OpenAPI JSON ↗</a>
@@ -179,7 +181,7 @@ function ConsoleView({lang,api}:{lang:Lang,api:boolean}){
  {tab===1&&<details><summary>＋ {m[10]}</summary>{form(false)}</details>}
  {!rows.length&&<p>{m[11]}</p>}
  {rows.map(r=><details key={r.id+(r.updatedAt||"")}><summary>{r.action||r.name||r.email}　<b>{tab===0?((r.notification||"—")+" · "+(r.status||"new")):tab===1?"EPSG "+r.epsg:r.actor}</b> <time>{new Date(r.updatedAt||r.createdAt).toLocaleString(lang)}</time></summary>
- {tab===0?<><a href={"mailto:"+encodeURIComponent(r.email)}>{r.email} ↗</a> · {r.company}<p className="whitespace-pre-wrap">{r.message}</p>{data["admin/users"]?.items&&manage(r,false)}</>:tab===1?<><p>{r.id} · {(r.usedBytes/1048576).toFixed(1)} / {(r.quotaBytes/1048576).toFixed(1)} MiB</p><progress max={r.quotaBytes} value={r.usedBytes}/>{form(false,r)}<ProjectFiles id={r.id} lang={lang}/></>:<pre>{JSON.stringify(r.detail,null,2)}</pre>}</details>)}</>}
+ {tab===0?<><a href={"mailto:"+encodeURIComponent(r.email)}>{r.email} ↗</a> · {r.company}<p className="whitespace-pre-wrap">{r.message}</p>{data["admin/users"]?.items&&manage(r,false)}</>:tab===1?<><p>{r.id} · {(r.usedBytes/1048576).toFixed(1)} / {(r.quotaBytes/1048576).toFixed(1)} MiB</p><progress max={r.quotaBytes} value={r.usedBytes}/>{form(false,r)}<a className="inline-block my-3" href={link("app",lang)+"&project="+encodeURIComponent(r.id)+"&epsg="+r.epsg} target="_blank" rel="noopener">{t(lang,"landingOpen")} · EPSG:{r.epsg} ↗</a><ProjectFiles id={r.id} lang={lang}/></>:<pre>{JSON.stringify(r.detail,null,2)}</pre>}</details>)}</>}
  </>}
  </section>
 }

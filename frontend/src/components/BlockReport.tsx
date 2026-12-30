@@ -5,6 +5,7 @@ import { reportBlob, type BlockFilter, type BlockResult, type BlockSource, type 
 import { Button } from "./ui/button";
 
 interface Props {
+  busy?:boolean;
   lang: Lang;
   sources: BlockSource[];
   active: BlockSource;
@@ -16,7 +17,7 @@ interface Props {
   readOnly: boolean;
 }
 
-export function BlockReport({windowAtTarget,lang,sources,active,result,selectSource,change,canExport,readOnly}:Props) {
+export function BlockReport({busy,windowAtTarget,lang,sources,active,result,selectSource,change,canExport,readOnly}:Props) {
   const [pending,setPending] = useState(false);
   const [error,setError] = useState(false);
   const s=result.summary;
@@ -31,7 +32,7 @@ export function BlockReport({windowAtTarget,lang,sources,active,result,selectSou
   };
   const fmt = (x:number|null) => x===null?"—":x.toLocaleString(lang,{maximumFractionDigits:5});
   const save = async (format:"csv"|"json"|"parquet")=>{
-    if(!canExport || pending) return;
+    if(!canExport || pending || busy) return;
     setPending(true);
     setError(false);
     try {
@@ -45,7 +46,7 @@ export function BlockReport({windowAtTarget,lang,sources,active,result,selectSou
       } else blob=reportBlob(result,format);
       const link=document.createElement("a");
       link.href=URL.createObjectURL(blob);
-      link.download=active.name.replace(/\.(csv|dat)$/i,"")+"-filtered."+format;
+      link.download=active.name.replace(/\.(csv|dat|tsv|parquet)$/i,"")+"-filtered."+format;
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     } catch {setError(true)} finally {setPending(false)}
@@ -62,7 +63,7 @@ export function BlockReport({windowAtTarget,lang,sources,active,result,selectSou
       {windowAtTarget && <Button className="mt-2" onClick={windowAtTarget}>{t(lang,"focusXY")}</Button>}
       {s.filter.window && <div className="mt-2">
         XY · {s.filter.window.map(n=>n.toFixed(1)).join(" / ")}
-        <Button onClick={()=>change({...s.filter,window:undefined})}>{t(lang,"entire")}</Button>
+        <Button disabled={readOnly} onClick={()=>change({...s.filter,window:undefined})}>{t(lang,"entire")}</Button>
       </div>}
     </div>}
     <div className="flex gap-1">{active.metals.map(field=><Button key={field} disabled={readOnly} variant={field===metal?"active":"default"}
@@ -83,10 +84,14 @@ export function BlockReport({windowAtTarget,lang,sources,active,result,selectSou
         [t(lang,"kpiTonnage"),fmt(s.tonnage)+" t"],[metal?.toUpperCase()??t(lang,"grade"),fmt(s.averageGrade)+" "+(s.gradeUnit??"")]]
         .map(([name,value])=><div key={name} className="rounded-lg bg-[var(--card)] p-3"><dt>{name}</dt><dd className="tabular mt-1 break-all text-amber-600">{value}</dd></div>)}
     </dl>
+    {metal&&s.averageGrade!=null&&s.tonnage!=null&&<div className="rounded-lg border border-emerald-700/50 p-3">
+      <div>{metal.toUpperCase()} · {metal==="au"?"t × g/t ÷ 1 000":"t × % ÷ 100"}</div>
+      <b className="text-base tabular-nums">{fmt(s.tonnage*s.averageGrade/(metal==="au"?1000:100))} {metal==="au"?"kg":"t"}</b>
+    </div>}
     {s.missingDensity>0 && <p role="status">{t(lang,"missingDensity")} · {s.missingDensity}</p>}
     {!metal && <p>{t(lang,"missingMetal")}</p>}
     {canExport && <div className="flex flex-wrap gap-1">{((active.remoteId?["json"]:["csv","json","parquet"]) as ("csv"|"json"|"parquet")[]).map(f=>
-      <Button key={f} disabled={pending || (f==="parquet" && s.blockCount>100000)} onClick={()=>void save(f)}>{f.toUpperCase()}</Button>)}</div>}
+      <Button key={f} disabled={busy || pending || (f==="parquet" && s.blockCount>100000)} onClick={()=>void save(f)}>{f.toUpperCase()}</Button>)}</div>}
     {canExport && !active.remoteId && <small className="text-[var(--muted)]">Parquet · API · ≤ 100 000</small>}
     {error && <p role="alert">{t(lang,"networkFailed")}</p>}
   </section>;
