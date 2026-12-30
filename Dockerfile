@@ -6,7 +6,7 @@ COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN npm --prefix frontend ci
 COPY frontend ./frontend
 COPY scripts ./scripts
-RUN npm --prefix frontend run build && node scripts/copy-cesium.mjs && cp -R frontend/public/cesium frontend/dist/cesium
+RUN npm --prefix frontend run build
 
 FROM python:3.12-slim AS runtime
 RUN useradd --create-home --uid 10001 mineview

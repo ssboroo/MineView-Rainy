@@ -510,7 +510,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       await instance.addFiles(list,savedId,false,epsg);
       uploadedRef.current = [...uploadedRef.current, ...list];
       setImportOpen(false);setImportReport(null);setError("");
-      setPlaying(false);setStudio("model");setViewMode("local");
+      setPlaying(false);setStudio("model");setViewMode(mode=>mode==="globe"?mode:"local");
       setClipping(instance.getClipping());
       if(instance.importedSources().length){setRightOpen(!compact);setRightTab("report");}
       setOffset(0);setSectionOn(false);setProjectId("custom");

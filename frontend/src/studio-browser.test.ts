@@ -22,7 +22,15 @@ test.skipIf(!existsSync(chrome))("empty WebGL workspace, real import, grade filt
    await page.locator(".stage button").filter({hasText:/Drag and drop/i}).waitFor()
    expect(calls.some(p=>/openpit|drillholes|gis/.test(p))).toBe(false)
    const csv="x,y,z,dx,dy,dz,cu,density,lithology\n500000,5300000,1200,1,1,1,0.1,2,WST\n500002,5300000,1200,2,1,1,0.5,3,ORE\n500005,5300000,1200,3,2,1,1.5,4,ORE"
-   await page.locator('input[type=file]').setInputFiles({name:"test.csv",mimeType:"text/csv",buffer:Buffer.from(csv)})
+   await page.locator('input[type=file]').setInputFiles([
+     {name:"test.csv",mimeType:"text/csv",buffer:Buffer.from(csv)},
+     {name:"surface.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({
+       vertices:[[500000,5300000,1180],[500010,5300000,1180],[500005,5300010,1180]],faces:[[0,1,2]]
+     }))},
+     {name:"track.geojson",mimeType:"application/geo+json",buffer:Buffer.from(JSON.stringify({
+       type:"LineString",coordinates:[[105,47.85,1180],[105.001,47.851,1180]]
+     }))}
+   ])
    const report=page.getByTestId("block-report")
    await report.locator('input[type=number]').fill('0.5')
    await report.getByText("30 t",{exact:true}).waitFor()
@@ -47,6 +55,9 @@ test.skipIf(!existsSync(chrome))("empty WebGL workspace, real import, grade filt
    expect((await earth).ok()).toBe(true)
    await panel.getByText("▣ 2 / 2").waitFor()
    await panel.getByText(/Natural Earth/).waitFor()
+   expect(await panel.getByTestId("geo-count").allTextContents()).toEqual(["▣ 2 / 2","3","2"])
+   await panel.getByRole("checkbox",{name:"X-Ray"}).uncheck()
+   await panel.getByRole("checkbox",{name:"X-Ray"}).check()
    await panel.getByRole("spinbutton").fill("1")
    await panel.getByText("▣ 1 / 1").click()
    await panel.getByText("Plan",{exact:true}).click()

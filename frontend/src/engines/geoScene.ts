@@ -1,5 +1,5 @@
 import type * as Cesium from "cesium";
-import {Vector3,Mesh,Line,Points,LineSegments,InstancedMesh,type Object3D} from "three";
+import {Matrix4,Vector3,Mesh,Line,Points,LineSegments,InstancedMesh,type Object3D} from "three";
 import type {BlockResult,BlockSource} from "../viewer/importedBlocks";
 import {rampColor} from "../viewer/colors";
 import {projection,projectBlocks} from "./project";
@@ -22,11 +22,11 @@ export function blocks(C:Engine,group:Cesium.PrimitiveCollection,source:BlockSou
       points.add({position,color,pixelSize:6,id});
     }else{
       // Grid north differs from geographic north away from the central meridian.
-      const north=project(row.x,row.y+(row.y>=10000000?-1:1),row.z);
+      const north=project(row.x,row.y+(row.y>9999999?-1:1),row.z);
       const local=C.Transforms.eastNorthUpToFixedFrame(position);
       const axis=C.Matrix4.multiplyByPoint(C.Matrix4.inverseTransformation(local,new C.Matrix4()),
         C.Cartesian3.fromDegrees(north.lon,north.lat,row.z),new C.Cartesian3());
-      const sign=row.y>=10000000?-1:1;
+      const sign=row.y>9999999?-1:1;
       const rotation=C.Matrix3.fromRotationZ(Math.atan2(-sign*axis.x,sign*axis.y));
       const modelMatrix=C.Matrix4.multiplyByMatrix3(local,rotation,new C.Matrix4());
       const dimensions=new C.Cartesian3(row.dx,row.dy,row.dz);
@@ -53,12 +53,29 @@ export function geometry(C:Engine,group:Cesium.PrimitiveCollection,objects:reado
   let remaining=200000,limited=false;
   const batches:Cesium.GeometryInstance[][]=[[],[]];
   for(const obj of objects){
-    if(!(obj instanceof Mesh||obj instanceof Line||obj instanceof Points)||obj instanceof InstancedMesh)continue;
+    if(!(obj instanceof Mesh||obj instanceof Line||obj instanceof Points))continue;
     const g=obj.geometry,p=g.getAttribute("position");
     if(!p?.count)continue;
     obj.updateWorldMatrix(true,false);
     const material=Array.isArray(obj.material)?obj.material[0]:obj.material;
     const color=C.Color.fromCssColorString("#"+(material?.color?.getHexString()??"48cdb1"));
+    if(obj instanceof InstancedMesh){
+      const transform=new Matrix4();
+      const stride=Math.ceil(obj.count/Math.max(1,Math.min(50000,remaining)));
+      const centers:Cesium.Cartesian3[]=[];
+      limited=true;
+      for(let i=0;i<obj.count&&remaining;i+=stride){
+        obj.getMatrixAt(i,transform);
+        v.setFromMatrixPosition(transform).applyMatrix4(obj.matrixWorld);
+        const {lon,lat}=project(v.x,v.y,v.z);
+        const position=C.Cartesian3.fromDegrees(lon,lat,v.z);
+        points.add({position,pixelSize:5,color});
+        centers.push(position);
+        remaining--;
+      }
+      if(centers.length)spheres.push(C.BoundingSphere.fromPoints(centers));
+      continue;
+    }
     const cloud=obj instanceof Points || p.count>remaining;
     const step=cloud?Math.ceil(p.count/Math.max(1,Math.min(50000,remaining))):1;
     if(!remaining){limited=true;break}

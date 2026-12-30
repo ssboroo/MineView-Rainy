@@ -6,6 +6,17 @@ import {link} from "./Brand"
 import "./guide.css"
 import {Contact,Shot,words,Plate,blocks} from "./Workspace"
 
+const globeGuide={
+ mn:"Файл нээхээс өмнө эх өгөгдлийн EPSG кодыг сонгоно. UTM-д X нь зүүн тийш, Y нь хойд зүгт хэмжсэн зай. Z нь эллипсоидоос дээших өндөр (м). 4326-д X нь уртраг, Y нь өргөрөг. Давхаргын тоон дээр дарж тухайн хэсэгт ойртоно. Блок сонгоход координат, агуулга гарна. Хязгаарын агуулгыг өөрчлөхөд тайлан давхар шинэчлэгдэнэ. Зүүн талын тоо нь зурсан блок, баруун талынх нь шүүлтэд тэнцсэн нийт блок. 1 500-аас олон блок болон 4326 өгөгдлийг цэгээр үзүүлнэ. Хиймэл дагуулын зураг тасарвал Natural Earth суурь зураг үлдэнэ.",
+ en:"Choose the source EPSG before import. UTM uses easting X and northing Y. EPSG:4326 uses longitude X and latitude Y. Z is ellipsoidal height in metres. Click a layer count to frame it, then a block for coordinates and grade. Cutoff also updates the report. Counts show rendered / matching blocks. More than 1,500 blocks or geographic coordinates use points. Natural Earth remains available when satellite tiles fail.",
+ zh:"导入前选择源 EPSG。UTM 的 X、Y 为东距和北距，4326 为经度和纬度。Z 为椭球高（米）。点击图层计数定位，点击块查看坐标和品位。边界品位同步更新报表。计数为显示数 / 符合条件数。超过 1500 个块或使用 4326 时显示为点。卫星影像不可用时使用 Natural Earth。",
+ ru:"До импорта выберите EPSG. Для UTM X — восток, Y — север. Для 4326 это долгота и широта. Z — высота над эллипсоидом в метрах. Нажмите число слоя для приближения и блок для просмотра координат и содержания. Порог обновляет отчёт. Показано / отобрано. При более чем 1500 блоках или 4326 используются точки. Резервная карта — Natural Earth.",
+ fr:"Sélectionnez le code EPSG avant import. X et Y indiquent est et nord en UTM, longitude et latitude en 4326. Z est la hauteur ellipsoïdale en mètres. Cliquez sur le compteur pour cadrer la couche, puis sur un bloc pour lire sa teneur. Le seuil actualise le rapport. Le compteur indique les blocs affichés / retenus. Au-delà de 1 500 blocs ou en 4326, des points sont utilisés. Fond de secours Natural Earth.",
+ de:"Vor dem Import EPSG wählen. UTM nutzt Ost- und Nordwert, 4326 Länge und Breite. Z ist die ellipsoidische Höhe in Metern. Ein Klick auf die Anzahl zentriert die Ebene. Ein Block zeigt Koordinaten und Gehalt. Der Grenzgehalt aktualisiert den Bericht. Anzahl der angezeigten / gefilterten Blöcke. Über 1500 Blöcke und 4326 erscheinen als Punkte. Ersatzkarte Natural Earth.",
+ es:"Elige el EPSG antes de importar. X e Y son este y norte en UTM, longitud y latitud en 4326. Z es la altura elipsoidal en metros. Pulsa el contador para centrar la capa y un bloque para ver su ley. El corte actualiza el informe. El contador muestra bloques dibujados / seleccionados. Con más de 1500 bloques o en 4326 se usan puntos. Mapa alternativo Natural Earth.",
+ pt:"Escolha o EPSG antes de importar. X e Y são leste e norte em UTM, longitude e latitude em 4326. Z é a altura elipsoidal em metros. Clique na contagem para centralizar a camada e no bloco para ver o teor. O corte atualiza o relatório. A contagem mostra blocos exibidos / selecionados. Acima de 1500 blocos ou em 4326 são usados pontos. Mapa alternativo Natural Earth."
+}
+
 const projectGuide={
  mn:"Импорт цэсээр эх файлаа нээгээд давхарга, координат, хэмжээгээ шалгана. Дахин Импорт руу орж админы үүсгэсэн төслийг сонгоно. Файлын нэрийн хажуу дахь «Төсөлд хадгалах» товчоор эх файлаа илгээнэ. Дараа нь жагсаалтаас нэг буюу хэд хэдэн файлыг тэмдэглээд «Сонгосныг нээх» товчийг дарна. Өрмийн ам, чиглэл, сорьцын хүснэгтүүдийг хамтад нь сонгоорой.",
  en:"Import a file and verify its coordinates and layers. Reopen Import, choose the project and select Save to project beside each original. To restore, check the files and choose Open selection. Select collar, survey and assay tables together.",
@@ -262,6 +273,7 @@ export function Guide({lang,summary=false}:{lang:Lang,summary?:boolean}){
   ["measure",t(lang,"tabMeasure"),d[3],"measure"],
   ["grade",t(lang,"tabGrade"),c[11],"grade"],
   ["report",t(lang,"tabReport"),c[12],"report"],
+  ["cesium","CesiumJS 3D",globeGuide[lang],""],
   ["projects",libraryCopy[lang].split("|")[0],projectGuide[lang],""],
   ["large",w[8],d[4],""],
   ["export",w[9],d[5],"report"],

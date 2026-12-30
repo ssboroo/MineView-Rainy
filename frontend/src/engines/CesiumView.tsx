@@ -5,6 +5,7 @@ import type {BlockResult,BlockSource,ImportedBlock} from "../viewer/importedBloc
 import type {MineViewer} from "../viewer/MineViewer";
 import type {Lang,LayerState} from "../types";
 import {t,layerName} from "../i18n";
+import {link} from "../Brand";
 import {blocks,geometry} from "./geoScene";
 
 type Engine=typeof Cesium;
@@ -39,6 +40,7 @@ export default function CesiumView({epsg,epsgLon,epsgLat,lang,layers,viewer,sour
   const [xray,setXray]=useState(true);
   const [counts,setCounts]=useState<Record<string,string>>({});
   const [pick,setPick]=useState<{row:ImportedBlock;lon:number;lat:number}>();
+  const targetRef=useRef<Cesium.Cartesian3|undefined>(undefined);
   const bounds=useRef(new Map<string,Cesium.BoundingSphere>());
   const frame=useRef("");
   const focus=useRef<(top?:boolean,id?:string)=>void>(()=>{});
@@ -120,8 +122,10 @@ export default function CesiumView({epsg,epsgLon,epsgLat,lang,layers,viewer,sour
     focus.current=(top=false,id=source?.id)=>{
       const sphere=(id&&spheres.get(id))||(spheres.size?C.BoundingSphere.fromBoundingSpheres([...spheres.values()]):
         new C.BoundingSphere(C.Cartesian3.fromDegrees(epsgLon,epsgLat),1200));
-      const aspect=v.canvas.clientWidth/Math.max(1,v.canvas.clientHeight);
-      const range=Math.max(8,sphere.radius*3.2*Math.max(aspect,1/aspect,1));
+      targetRef.current=sphere.center;
+      const aspect=Math.max(1,v.canvas.clientWidth)/Math.max(1,v.canvas.clientHeight);
+      const altitude=C.Cartographic.fromCartesian(sphere.center)?.height??0;
+      const range=Math.max(8,(2-altitude)/Math.sin(.85),sphere.radius*2.35*Math.max(aspect,1/aspect));
       v.camera.cancelFlight();
       v.camera.viewBoundingSphere(sphere,new C.HeadingPitchRange(top?0:.35,top?-Math.PI/2:-.85,range));
       v.camera.lookAtTransform(C.Matrix4.IDENTITY);
@@ -137,7 +141,7 @@ export default function CesiumView({epsg,epsgLon,epsgLat,lang,layers,viewer,sour
     if(!map||map.v.isDestroyed())return;
     const {v,C}=map;
     const target=v.camera.pickEllipsoid(new C.Cartesian2(v.canvas.clientWidth/2,v.canvas.clientHeight/2));
-    const distance=(source&&bounds.current.get(source.id)?.center)??target;
+    const distance=targetRef.current??target;
     const step=distance?C.Cartesian3.distance(v.camera.positionWC,distance):v.camera.positionCartographic.height;
     v.camera.zoomIn(direction*Math.max(.25,step*.25));
     v.scene.requestRender();
@@ -145,7 +149,8 @@ export default function CesiumView({epsg,epsgLon,epsgLat,lang,layers,viewer,sour
   const metal=result?.summary.filter.metal;
   return <><div className="engine-view" ref={ref} key={retry}/>
     <section className="mapPanel">
-      <strong>CesiumJS · EPSG:{epsg} · {terrain}</strong>
+      <div className="geo-row"><strong>CesiumJS · EPSG:{epsg} · {terrain}</strong>
+        <a href={link("docs",lang)+"#cesium"} target="_blank" rel="noopener">{t(lang,"help")} ↗</a></div>
       {failed?<button role="alert" onClick={()=>{setMap(undefined);restart(n=>n+1)}}>{t(lang,"recoverView")}</button>:!map?<small>{t(lang,"loading")}</small>:<>
         <div className="geo-row">
           <button title={t(lang,"reset")} onClick={()=>focus.current()}>◎</button>
@@ -166,7 +171,7 @@ export default function CesiumView({epsg,epsgLon,epsgLat,lang,layers,viewer,sour
             <button data-testid="geo-count" title={t(lang,"zoomLayer")} disabled={!bounds.current.has(l.id)} onClick={()=>focus.current(false,l.id)}>{counts[l.id]??"—"}</button>
           </div>)}
         {metal&&source&&result&&<label>{metal.toUpperCase()} · {t(lang,"cutoff")} ({result.summary.gradeUnit})
-          <input type="number" min="0" step="any" disabled={!cutoff} value={result.summary.filter.cutoff} onChange={e=>{if(e.target.validity.valid&&e.target.value!=="")cutoff?.(+e.target.value)}}/>
+          <input type="number" min="0" step="any" disabled={!cutoff} key={source.id+metal} defaultValue={result.summary.filter.cutoff} onChange={e=>{if(e.target.validity.valid&&e.target.value!=="")cutoff?.(+e.target.value)}}/>
         </label>}
         {pick&&<output>{pick.lon.toFixed(6)}°, {pick.lat.toFixed(6)}°<br/>X {pick.row.x} · Y {pick.row.y} · Z {pick.row.z} m<br/>{pick.row.lithology} {metal&&metal.toUpperCase()+" "+pick.row[metal]+" "+result?.summary.gradeUnit}</output>}
       </>}
