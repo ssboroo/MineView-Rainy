@@ -99,3 +99,25 @@ body{accent-color:#d99460}
 #formats small{display:none}
 .mv-intro header{padding:12px 5vw}
 }
+.mv-studio{height:100dvh}
+@media(max-width:900px){
+ .mv-studio .workspace{position:relative}
+ .mv-studio .workspace[data-studio=model]>aside{position:absolute;top:0;bottom:0;z-index:21;max-width:calc(100vw - 52px);box-shadow:0 8px 24px #0004}
+ .mv-studio .workspace>aside:first-of-type{left:0}
+ .mv-studio .workspace>aside:last-of-type{right:0}
+ .mv-studio .workspace[data-studio=model]>aside[data-open=false]{bottom:auto;top:44%;width:32px;overflow:hidden;border-radius:8px;height:46px}
+ .mv-studio aside[data-open=false]>div:first-child{padding:0;height:100%}
+ .mv-studio aside button[aria-expanded]{width:32px;height:100%;font-size:18px}
+ .mv-studio .workspace .mv-tools{max-width:96vw;justify-content:center;flex-wrap:wrap;bottom:8px;width:max-content}
+ .mv-studio .mv-tools>div>button{font-size:0;gap:0;padding:7px}
+ .mv-studio .mv-tools>div>div{left:auto;right:0}
+ .mv-studio .studio-head{display:flex;flex-wrap:wrap;justify-content:space-between}
+ .mv-studio .studio-head nav{order:5;flex:1 0 100%;gap:10px;padding:3px 0}
+ .mv-studio .studio-head nav>span{display:none}
+ .mv-studio .studio-head nav>button:has(svg.lucide-upload){order:-1}
+ .mv-studio footer{display:none}
+ .mv-studio .summary{width:40%;overflow-wrap:anywhere}
+ .mv-studio .summary h1{font-size:16px}
+ .mv-studio .summary p,.mv-studio .summary strong{font-size:13px}
+ .mv-studio [data-testid=schedule]{max-height:24dvh;overflow:auto;padding:8px}
+}

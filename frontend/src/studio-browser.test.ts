@@ -31,6 +31,36 @@ test.skipIf(!existsSync(chrome))("empty WebGL workspace, real import, grade filt
    const event=page.waitForEvent("download")
    await report.getByRole("button",{name:"CSV",exact:true}).click()
    expect((await event).suggestedFilename()).toBe("test-filtered.csv")
+   await page.setViewportSize({width:390,height:844})
+   await page.locator(".workspace aside[data-open=false]").first().waitFor()
+   const stage=await page.locator(".stage").boundingBox()
+   expect(stage!.width).toBeGreaterThan(320)
+   await page.locator(".workspace aside").last().locator("button").first().click()
+   await report.waitFor()
+   expect(await report.innerText()).toContain("1.3 %")
+   await page.setViewportSize({width:1440,height:900})
+   await page.route("**/api/v1/**",async route=>{
+     const path=new URL(route.request().url()).pathname.split("/api/v1/")[1]
+     if(path==="storage/objects/datasets/qa/model.csv")return route.fulfill({body:csv,contentType:"application/octet-stream"})
+     const replies:Record<string,unknown>={
+       health:{privateStudio:true},"auth/me":{role:"engineer"},
+       projects:{items:[{name:"QA",id:"qa",epsg:32719,quotaBytes:2048,usedBytes:csv.length}]},
+       "large-blocks":[],
+       "projects/qa/datasets":{items:[{id:"one",name:"model.csv",size:csv.length,objectKey:"datasets/qa/model.csv",createdAt:"2026-01-01"}]}
+     }
+     await route.fulfill({json:replies[path]??{}})
+   })
+   await page.goto(server.resolvedUrls!.local[0]+"app?lang=en&project=qa&epsg=32719")
+   await page.getByRole("checkbox",{name:/model.csv/}).check()
+   await page.getByRole("button",{name:/Open selection/}).click()
+   await report.getByText("32 t",{exact:true}).waitFor()
+   await page.goto(server.resolvedUrls!.local[0]+"?lang=mn")
+   for(const lang of ["mn","en","zh","fr","ru","es","de","pt"]){
+     await page.getByRole("combobox",{name:"Language"}).selectOption(lang)
+     expect(await page.locator("html").getAttribute("lang")).toBe(lang)
+     await page.locator(".mv-tabs button").last().click()
+     expect(await page.locator(".mv-shot>button img").getAttribute("src")).toBe("/workspace/report.jpg")
+   }
    expect(errors).toEqual([])
   }finally{await browser.close()}
  }finally{await server.close()}

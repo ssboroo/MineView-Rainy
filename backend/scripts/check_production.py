@@ -23,6 +23,17 @@ from app.auth import register_user
 from app.main import app
 from app.db import get_store
 
+def verify_project(client):
+    projects=client.get("/api/v1/projects").json()["items"]
+    p=next(p for p in projects if p["name"]=="MineView QA")
+    assert p["quotaBytes"]==1024 and p["epsg"]==32719 and p["usedBytes"]==len(source)
+    files=client.get("/api/v1/projects/"+p["id"]+"/datasets").json()["items"]
+    assert len(files)==1 and files[0]["size"]==len(source) and files[0]["name"]=="model.csv"
+    content=client.get("/api/v1/storage/objects/"+files[0]["objectKey"])
+    assert content.status_code==200 and content.content==source
+    print("PASS: project CRS, quota, metadata and file content")
+
+source=b"x,y,z,dx,dy,dz,cu,density\n500000,6500000,1200,5,5,5,1,2.5\n"
 base=settings.public_base_url
 with TestClient(app,base_url=base,headers={"Origin":base}) as client:
     assert get_store().backend=="postgis"
@@ -32,6 +43,7 @@ with TestClient(app,base_url=base,headers={"Origin":base}) as client:
     if os.getenv("RESTORE_CHECK"):
         assert client.post("/api/v1/auth/login",json=user).status_code==200
         assert client.get("/api/v1/auth/me").json()["role"]=="admin"
+        verify_project(client)
         links=get_store().list("share")
         assert len(links)==1 and links[0]["views"]==1 and links[0]["revoked"]
         assert client.get("/api/v1/shares/"+links[0]["id"]).status_code==410
@@ -45,6 +57,12 @@ with TestClient(app,base_url=base,headers={"Origin":base}) as client:
     assert client.post("/api/v1/auth/login",json=user).status_code==200
     assert client.get("/api/v1/auth/me").json()["role"]=="admin"
     assert client.post("/api/v1/keys",json={"name":"check"}).status_code==200
+    project=client.post("/api/v1/projects",json={"name":"MineView QA","epsg":32719,"quotaBytes":1024})
+    assert project.status_code==200,project.text
+    upload="/api/v1/projects/"+project.json()["id"]+"/datasets"
+    assert client.post(upload,files={"file":("model.csv",source,"text/csv")}).status_code==200
+    assert client.post(upload,files={"file":("too-large.csv",b"x"*1024,"text/csv")}).status_code==413
+    verify_project(client)
     created=client.post("/api/v1/shares",json={"maxViews":1,"payload":{"projectId":"custom"}})
     assert created.status_code==200
     path="/api/v1/shares/"+created.json()["id"]

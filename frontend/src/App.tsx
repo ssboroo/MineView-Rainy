@@ -1,5 +1,5 @@
 import {ProjectLibrary} from "./components/ProjectLibrary";
-import { Mark } from "./Brand";
+import { Mark,link } from "./Brand";
 import {displaySelection,fetchSelection} from "./viewer/largeBlocks";
 import {SavedModels} from "./components/SavedModels";
 import {Schedule} from "./components/Schedule";
@@ -113,8 +113,17 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const [resources, setResources] = useState<ResourceSummary | null>(null);
   const [demoReport, setServerReport] = useState<Record<string, unknown> | null>(null);
   const [bounds, setBounds] = useState<Bounds3 | null>(null);
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [compact,setCompact]=useState(()=>window.innerWidth<=900)
+  const [leftOpen,setLeftOpen]=useState(!compact)
+  useEffect(()=>{
+    const onResize=()=>{
+      const next=window.innerWidth<=900
+      if(next!==compact){setCompact(next);setLeftOpen(!next);setRightOpen(!next)}
+    }
+    window.addEventListener("resize",onResize)
+    return ()=>window.removeEventListener("resize",onResize)
+  },[compact])
+  const [rightOpen, setRightOpen] = useState(!compact);
   const [leftTab, setLeftTab] = useState("layers");
   const [rightTab, setRightTab] = useState("inspect");
   const [displayMode, setDisplayMode] = useState<DisplayMode>("solid");
@@ -412,7 +421,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       if ((ev.target as HTMLElement).matches("input, textarea, select")) return;
       if (ev.key === "r" || ev.key === "R") viewer()?.cameraPreset("reset");
       if (ev.key === "m" || ev.key === "M") { setTool("measure"); viewer()?.setTool("measure"); }
-      if (ev.key === "c" || ev.key === "C") { setSectionOn(true); setRightTab("section"); }
+      if (ev.key === "c" || ev.key === "C") { setSectionOn(true); setRightTab("section");setRightOpen(true);if(window.innerWidth<=900)setLeftOpen(false); }
       if (ev.key === "a" || ev.key === "A") { setTool("annotate"); viewer()?.setTool("annotate"); }
       if (ev.key === "?") setHelpOpen(true);
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
@@ -503,7 +512,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
       setImportOpen(false);setImportReport(null);setError("");
       setPlaying(false);setStudio("model");setViewMode("local");
       setClipping(instance.getClipping());
-      if(instance.importedSources().length){setRightOpen(true);setRightTab("report");}
+      if(instance.importedSources().length){setRightOpen(!compact);setRightTab("report");}
       setOffset(0);setSectionOn(false);setProjectId("custom");
       setLayers(instance.getLayers());
       setStatus(list.map((f) => f.name).join(", "));
@@ -657,7 +666,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
   const languageMenu = <select aria-label="Language" value={lang} onChange={e=>setLang(e.target.value as Lang)} className="language">
     {LANGS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
   </select>;
-  const logo = <a className="brand" href="mailto:business@rainy.studio" title="Rainy Studio · business@rainy.studio">
+  const logo = <a className="brand" href={link("home",lang)} target="_blank" rel="noopener" title="MineView">
     <Mark/>
   </a>;
   const layerSwatch = (kind: LayerState["kind"]) => (
@@ -667,7 +676,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
 
   return (
     <TooltipProvider>
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+    <div className="mv-studio flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <header className="studio-head">
         {logo}
         <nav>
@@ -701,6 +710,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           ))}
         </div>
         {!readOnly && <Button onClick={() => setImportOpen(true)}><Upload className="h-3.5 w-3.5" />{t(lang, "upload")}</Button>}
+        <a href={link("docs",lang)+"#import"} className="text-xs" target="_blank" rel="noopener">{t(lang,"help")} ↗</a>
         <Button onClick={() => setApiOpen(true)}>API</Button>
         <Button variant="primary" disabled={!!shareId||!layers.length||sources.some(s=>!!s.remoteId)} title={sources.some(s=>s.remoteId)?t(lang,"localOnly"):undefined} onClick={() => setShareOpen(true)}><Share2 className="h-3.5 w-3.5" />{t(lang, "share")}</Button>
         <Button variant="ghost" onClick={() => setCmdOpen(true)}>⌘K</Button>
@@ -742,10 +752,10 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
           <small>{projectId!=="custom"?"DEMO · ":""}{cover?t(lang,"cover"):projectLabel}</small>
           <a href="mailto:business@rainy.studio">business@rainy.studio</a>
         </section>}
-        <aside className={`flex shrink-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${leftOpen ? "w-[272px]" : "w-10"}`}>
+        <aside data-open={leftOpen} className={`flex shrink-0 flex-col border-r border-[var(--line)] bg-[var(--panel)] ${leftOpen ? "w-[272px]" : "w-10"}`}>
           <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-[var(--muted)]">
             {leftOpen && <span>{t(lang, "layers")}</span>}
-            <button onClick={() => setLeftOpen((v) => !v)}>{leftOpen ? "⟨" : "⟩"}</button>
+            <button aria-label={t(lang,"layers")} aria-expanded={leftOpen} onClick={() => {if(compact)setRightOpen(false);setLeftOpen(v=>!v)}}>{leftOpen ? "⟨" : "⟩"}</button>
           </div>
           {leftOpen && (
             <>
@@ -842,11 +852,11 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
             </div>
           )}
           {!quad && !present && (viewMode === "local" || viewMode === "compare") && (
-            <div className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--dock)] p-1 shadow-2xl backdrop-blur-md">
+            <div className="mv-tools absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--dock)] p-1 shadow-2xl backdrop-blur-md">
               <Tip label={t(lang, "orbit")}><Button variant={tool === "orbit" ? "active" : "ghost"} size="icon" onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><Orbit className="h-4 w-4" /></Button></Tip>
               <Tip label={t(lang, "selectTool")}><Button variant="ghost" size="icon" onClick={() => { setTool("orbit"); viewer()?.setTool("orbit"); }}><MousePointer2 className="h-4 w-4" /></Button></Tip>
               {!readOnly && <Tip label={t(lang, "measurement")}><Button variant={tool === "measure" ? "active" : "ghost"} size="icon" onClick={() => { setTool("measure"); viewer()?.setTool("measure"); }}><Ruler className="h-4 w-4" /></Button></Tip>}
-              <Tip label={t(lang, "clipping")}><Button variant={sectionOn ? "active" : "ghost"} size="icon" onClick={() => { setSectionOn(true); setRightTab("section"); }}><Crosshair className="h-4 w-4" /></Button></Tip>
+              <Tip label={t(lang, "clipping")}><Button variant={sectionOn ? "active" : "ghost"} size="icon" onClick={() => { setSectionOn(true); setRightTab("section");setRightOpen(true);if(window.innerWidth<=900)setLeftOpen(false); }}><Crosshair className="h-4 w-4" /></Button></Tip>
               {!readOnly && <Tip label={t(lang, "annotations")}><Button variant={tool === "annotate" ? "active" : "ghost"} size="icon" onClick={() => { setTool("annotate"); viewer()?.setTool("annotate"); }}><Pin className="h-4 w-4" /></Button></Tip>}
               <div className="relative">
                 <Button variant="ghost" size="sm" onClick={() => setShadeOpen((v) => !v)}><Layers className="h-3.5 w-3.5" />{t(lang, "shade")}</Button>
@@ -915,9 +925,9 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
             <button aria-label={t(lang,"send")}><Send size={18}/></button>
           </form>
         </section>}
-        <aside className={`flex shrink-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${rightOpen ? "w-[304px]" : "w-10"}`}>
+        <aside data-open={rightOpen} className={`flex shrink-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${rightOpen ? "w-[304px]" : "w-10"}`}>
           <div className="flex h-9 items-center justify-between px-2 text-[11px] uppercase tracking-wide text-[var(--muted)]">
-            <button onClick={() => setRightOpen((v) => !v)}>{rightOpen ? "⟩" : "⟨"}</button>
+            <button aria-label={t(lang,"inspector")} aria-expanded={rightOpen} onClick={() => {if(compact)setLeftOpen(false);setRightOpen(v=>!v)}}>{rightOpen ? "⟩" : "⟨"}</button>
             {rightOpen && <span>{t(lang, "inspector")}</span>}
           </div>
           {rightOpen && (
@@ -1185,7 +1195,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
 
       {(shareOpen || importOpen || apiOpen || helpOpen || aiOpen || pendingPin || needPasscode) && (
         <div className="fixed inset-0 z-40 grid place-items-center bg-black/45 p-4 backdrop-blur-sm" onClick={() => { setShareOpen(false); if(!transferring)setImportOpen(false); setApiOpen(false); setHelpOpen(false); setAiOpen(false); setPendingPin(null); }}>
-          <div className="max-h-[80vh] w-[min(720px,100%)] overflow-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 text-[var(--text)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[80dvh] min-w-0 w-[min(720px,100%)] overflow-auto rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5 text-[var(--text)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             {needPasscode && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "passcode")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} /><Button variant="primary" onClick={() => {setNeedPasscode(false);setUnlock({code:passcode})}}>{t(lang, "save")}</Button></>)}
             {pendingPin && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "annotations")}</h2><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={author} onChange={(e) => setAuthor(e.target.value)} /><input className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinTitle} onChange={(e) => setPinTitle(e.target.value)} /><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={pinComment} onChange={(e) => setPinComment(e.target.value)} /><div className="flex justify-end gap-2"><Button onClick={() => setPendingPin(null)}>{t(lang, "cancel")}</Button><Button variant="primary" onClick={() => { const pin: Annotation = { id: crypto.randomUUID(), title: pinTitle || t(lang, "annotations"), comment: pinComment, position: pendingPin, author, status: "open", createdAt: new Date().toISOString(), replies: [] }; const next = [...annotations, pin]; setAnnotations(next); viewer()?.setAnnotations(next); setPendingPin(null); }}>{t(lang, "save")}</Button></div></>)}
             {importOpen && (<><div className="flex flex-wrap items-center justify-between gap-2"><h2>{t(lang,"upload")}</h2>
@@ -1196,7 +1206,7 @@ export default function App({privateStudio=false}:{privateStudio?:boolean}) {
               <SavedModels busy={uploading||transferring} lang={lang} active={sources.map(s=>s.remoteId)}
               open={m=>void ingestFiles([new File([],m.name)],m.id)}/><h2 className="mb-3 text-sm font-medium">{t(lang, "sourceSoftware")}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3">{SOFTWARE.map((item) => <div key={item.id} className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><strong>{item.name}</strong><div className="mt-1 text-[var(--muted)]">{item.formats}</div></div>)}</div><div className="mt-4 flex justify-end gap-2"><Button disabled={transferring} onClick={() => setImportOpen(false)}>{t(lang, "close")}</Button></div></>)}
             {shareOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "share")}</h2><input className="mb-2 w-full rounded border bg-transparent p-2" type="email" placeholder="recipient@example.com" aria-label="Recipient email" value={recipient} onChange={e=>setRecipient(e.target.value)}/><Select value={expires} onValueChange={setExpires} options={[{ value: "24h", label: "24h" }, { value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "never", label: t(lang, "never") }]} /><div className="h-2" /><Select value={shareRole} onValueChange={(value) => setShareRole(value as ShareRole)} options={[{ value: "view_only", label: t(lang, "roleViewOnly") }, { value: "measure_and_slice", label: t(lang, "roleMeasure") }, { value: "comment", label: t(lang, "roleComment") }, { value: "download_report", label: t(lang, "roleDownload") }, { value: "viewer", label: t(lang, "roleViewer") }, { value: "commenter", label: t(lang, "roleCommenter") }, { value: "editor", label: t(lang, "roleEditor") }]} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder={t(lang, "passcode")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={watermark} onChange={(e) => setWatermark(e.target.value)} placeholder={t(lang, "watermark")} /><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" value={maxViews} onChange={(e) => setMaxViews(e.target.value)} placeholder={t(lang, "maxViews")} />{!shareId && <Button className="mt-2" variant="primary" onClick={() => void createShare()}>{t(lang, "createShare")}</Button>}{shareUrl && <><input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={shareUrl} /><textarea className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly rows={2} value={embed} /></>}<div className="mt-3 flex justify-end"><Button onClick={() => setShareOpen(false)}>{t(lang, "close")}</Button></div></>)}
-            {apiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-[var(--muted)]">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><div className="mb-2 font-medium">{t(lang, "licenseTitle")}</div>{license && <div className="space-y-1 text-[var(--muted)]"><div>{t(lang, "licenseTier")}: {license.tier}</div><div>{t(lang, "licenseOrg")}: {license.org}</div><div>{t(lang, "licenseSeats")}: {license.seats}</div><div>{t(lang, "licenseExpires")}: {license.expires_at}</div><div>{t(lang, "licenseFeatures")}: {license.features.join(", ")}</div></div>}<input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={licenseKey} onChange={(e) => setLicenseKey(e.target.value)} placeholder={t(lang, "licenseKey")} /><Button className="mt-2" variant="primary" onClick={async () => { const res = await fetch("/api/v1/license/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: licenseKey }) }); if (!res.ok) { setToast(t(lang, "licenseInvalid")); return; } setLicense(await res.json()); setToast(t(lang, "licenseActive")); }}>{t(lang, "licenseActivate")}</Button></div><Button className="mt-3" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
+            {apiOpen && (<><a href={link("api",lang)} target="_blank" rel="noopener" className="float-right text-emerald-500">OpenAPI ↗</a><h2 className="mb-3 text-sm font-medium">{t(lang, "enterprise")}</h2><Button variant="primary" onClick={async () => { const data = await fetch("/api/v1/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "ui" }) }).then((r) => r.json()); setApiKey(data.key); const log = await fetch("/api/v1/audit", { headers: { Authorization: `Bearer ${data.key}` } }).then((r) => r.json()); setAudit(log.items ?? []); }}>{t(lang, "generateKey")}</Button>{apiKey && <input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" readOnly value={apiKey} />}<div className="mt-2 text-xs text-[var(--muted)]">{audit.slice(0, 6).map((item) => <div key={String(item.id)}>{String(item.action)}</div>)}</div><div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-xs"><div className="mb-2 font-medium">{t(lang, "licenseTitle")}</div>{license && <div className="space-y-1 text-[var(--muted)]"><div>{t(lang, "licenseTier")}: {license.tier}</div><div>{t(lang, "licenseOrg")}: {license.org}</div><div>{t(lang, "licenseSeats")}: {license.seats}</div><div>{t(lang, "licenseExpires")}: {license.expires_at}</div><div>{t(lang, "licenseFeatures")}: {license.features.join(", ")}</div></div>}<input className="mt-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5" value={licenseKey} onChange={(e) => setLicenseKey(e.target.value)} placeholder={t(lang, "licenseKey")} /><Button className="mt-2" variant="primary" onClick={async () => { const res = await fetch("/api/v1/license/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: licenseKey }) }); if (!res.ok) { setToast(t(lang, "licenseInvalid")); return; } setLicense(await res.json()); setToast(t(lang, "licenseActive")); }}>{t(lang, "licenseActivate")}</Button></div><Button className="mt-3" onClick={() => setApiOpen(false)}>{t(lang, "close")}</Button></>)}
             {aiOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "ai")} · DEMO</h2><textarea className="mb-2 w-full rounded-md border border-[var(--line)] bg-[var(--input)] px-2 py-1.5 text-xs" rows={3} value={aiText} onChange={(e) => setAiText(e.target.value)} placeholder={t(lang, "askAi")} /><Button variant="primary" onClick={() => void askAi()}>{t(lang, "send")}</Button>{aiLog.map((line, i) => <p key={i} className="mt-2 text-xs">{line}</p>)}{aiResult && Array.isArray(aiResult.table) && (<table className="mt-2 w-full text-[11px]"><tbody>{(aiResult.table as Array<Record<string, unknown>>).slice(0, 6).map((row, i) => <tr key={i}>{Object.values(row).slice(0, 4).map((cell, j) => <td key={j} className="border-t border-[var(--line)] px-1 py-0.5">{String(cell)}</td>)}</tr>)}</tbody></table>)}{aiResult?.sql ? <button className="mt-2 rounded border border-[var(--line)] px-2 py-1 text-[11px]" onClick={() => setSqlOpen((v) => !v)}>{t(lang, "sqlBadge")}</button> : null}{sqlOpen && aiResult?.sql ? <pre className="mt-2 overflow-auto rounded bg-[var(--card)] p-2 text-[11px]">{String(aiResult.sql)}</pre> : null}<div className="mt-2 flex flex-wrap gap-1">{((aiResult?.actions as Array<{ type: string }>) ?? []).map((action, i) => <button key={i} className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[11px]" onClick={() => applyAiAction(action as never, { setCutoff: (value) => { setCutoff(value); viewer()?.setCutoff(value); }, highlightHole: (id) => viewer()?.highlightHole(id), flyToHole: (id) => { const hole = holes.find((item) => String(item.id) === id); const collar = hole?.collar as { x: number; y: number; z: number } | undefined; if (collar) viewer()?.flyToPoint(collar.x, collar.y, collar.z); }, focusBench: (bench) => viewer()?.focusBench(bench), setLayerVisible: (id, visible) => viewer()?.setLayerVisible(id, visible) })}>{t(lang, "actionChip")}: {action.type}</button>)}</div><Button className="mt-3" onClick={() => setAiOpen(false)}>{t(lang, "close")}</Button></>)}
             {helpOpen && (<><h2 className="mb-3 text-sm font-medium">{t(lang, "shortcuts")}</h2><p className="text-xs">R · M · C · A · ⌘K</p><Button className="mt-3" onClick={() => setHelpOpen(false)}>{t(lang, "close")}</Button></>)}
           </div>
